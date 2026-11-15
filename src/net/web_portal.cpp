@@ -13,6 +13,7 @@
 #include "app/power.h"
 #include "hw/climate_sensor.h"
 #include "mqtt_service.h"
+#include "pnmt_client.h"
 #include "ui/background.h"
 #include "ui/message.h"
 #include "ui/page_manager.h"
@@ -156,6 +157,24 @@ void handleStatus() {
     m["port"] = app::config.mqtt.port;
     m["baseTopic"] = app::config.mqtt.baseTopic;
 
+    const PnmtStats& ps = pnmtStats();
+    JsonObject p = doc["pnmt"].to<JsonObject>();
+    p["enabled"] = app::config.pnmt.enabled;
+    p["state"] = pnmtStateName();
+    p["problem"] = pnmtProblem();
+    p["serverIp"] = ps.serverIp;
+    p["fcnt"] = ps.fcnt;
+    p["sent"] = ps.sent;
+    p["answered"] = ps.answered;
+    p["timeouts"] = ps.timeouts;
+    p["rejected"] = ps.rejected;
+    p["commands"] = ps.commands;
+    p["lastAnswerAgo"] = ps.lastAnswerMs ? static_cast<long>((millis() - ps.lastAnswerMs) / 1000) : -1;
+    p["lastCommand"] = ps.lastCommand;
+    p["lastCommandId"] = ps.lastCommandId;
+    p["lastStatus"] = ps.lastStatus;
+    p["lastReject"] = ps.lastReject;
+
     JsonObject d = doc["display"].to<JsonObject>();
     d["state"] = app::powerStateName();
     d["page"] = ui::currentPage() + 1;
@@ -243,7 +262,7 @@ void handleReboot() {
         return;
     }
     sendOk();
-    app::scheduleRestart(500);
+    app::scheduleRestart(500, app::RestartReason::Command);
 }
 
 void handleFactoryReset() {
@@ -253,7 +272,7 @@ void handleFactoryReset() {
     app::configFactoryReset();
     LittleFS.remove(ui::kBackgroundPath);
     sendOk();
-    app::scheduleRestart(500);
+    app::scheduleRestart(500, app::RestartReason::Command);
 }
 
 void handlePanelAction() {
@@ -282,6 +301,22 @@ void handleMessage() {
     String error;
     if (!ui::messageShow(server.arg("plain"), error)) {
         sendError(400, error);
+        return;
+    }
+    sendOk();
+}
+
+void handlePnmt() {
+    if (!authorized()) {
+        return;
+    }
+    const String action = server.arg("action");
+    if (action == "heartbeat") {
+        pnmtSendNow();
+    } else if (action == "reset-counter") {
+        pnmtResetCounter();
+    } else {
+        sendError(400, "unknown action (heartbeat, reset-counter)");
         return;
     }
     sendOk();
@@ -418,7 +453,7 @@ void handleOtaDone() {
     }
     // Backlight stays off until the reboot.
     sendOk();
-    app::scheduleRestart(1000);
+    app::scheduleRestart(1000, app::RestartReason::Software);
 }
 
 }  // namespace
@@ -434,6 +469,7 @@ void webBegin() {
     server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
     server.on("/api/panel", HTTP_POST, handlePanelAction);
     server.on("/api/message", HTTP_POST, handleMessage);
+    server.on("/api/pnmt", HTTP_POST, handlePnmt);
     server.on("/api/background", HTTP_GET, handleGetBackground);
     server.on("/api/background", HTTP_DELETE, handleDeleteBackground);
     server.on("/api/background", HTTP_POST, handleBackgroundDone, handleBackgroundUpload);

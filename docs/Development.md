@@ -7,6 +7,7 @@ PlatformIO CLI is not on `PATH`; use the full path:
 ```sh
 ~/.platformio/penv/bin/pio run -e smartpanlee                       # build
 ~/.platformio/penv/bin/pio run -e smartpanlee -t upload -t monitor  # flash + serial monitor
+~/.platformio/penv/bin/pio test -e native                           # PNMT codec unit tests (host)
 ```
 
 After the first USB flash, updates can be installed via the web interface (System → Firmware update) using `.pio/build/smartpanlee/firmware.bin`, or in one step from the command line:
@@ -42,7 +43,7 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 
 ## Threading Model
 
-- **Main loop (core 1):** WiFi state machine, web server, MQTT message dispatch, power management, LVGL.
+- **Main loop (core 1):** WiFi state machine, web server, MQTT message dispatch, PNMT state machine (non-blocking UDP), power management, LVGL.
   All LVGL calls and config changes happen here.
 - **MQTT task (core 0):** connect/reconnect, subscribe, publish. Communicates only via mutex-protected queues (`src/net/mqtt_service.cpp`).
 - Config changes from the web interface call `app::applyConfig()`, which rebuilds the UI (`ui::rebuild`) and reconfigures MQTT/WiFi/time as needed.
@@ -55,13 +56,17 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 |---|---|
 | `src/main.cpp` | Calls `app::setup()` / `app::loop()` |
 | `src/version.h` | Firmware version |
-| `src/app/app.*` | Orchestration: setup, loop, MQTT commands, telemetry, HA discovery, mDNS, deferred restart |
+| `src/app/app.*` | Orchestration: setup, loop, telemetry, HA discovery, mDNS, deferred restart, restart/BOOT reason |
+| `src/app/commands.*` | Command dispatcher for MQTT (`<base>/cmd/*`) and PNMT (`<path> <argument>`) |
 | `src/app/config.*` | Config model, JSON (de)serialization with secret masking and clamping, LittleFS storage |
 | `src/app/power.*` | Dim / sleep / wake based on LVGL inactivity |
 | `src/hw/display.*` | LovyanGFX device: panel, RGB bus, backlight, touch |
 | `src/hw/climate_sensor.*` | SHT20 on the touch I²C bus (I2C1, 0x40), non-blocking read every 10 s |
 | `src/net/wifi_manager.*` | STA connect with AP fallback (random password) |
 | `src/net/mqtt_service.*` | MQTT client task and queues |
+| `src/net/pnmt_client.*` | PNMT-UDP node (BOOT, HEARTBEAT, COMMAND → CMD_RESULT), see [PNMT.md](PNMT.md) |
+| `lib/pnmt/` | PNMT-UDP v1 codec (platform-independent, HMAC injected) |
+| `test/test_pnmt/` | Codec tests (native) |
 | `src/net/web_portal.*` | REST API, OTA, background upload, captive-portal DNS |
 | `src/ui/lvgl_port.*` | LVGL init, tick, flush and touch read (swallows the wake-up touch) |
 | `src/ui/ui.*` | Builds/rebuilds all pages from config, dispatches MQTT messages to tiles |
@@ -80,11 +85,12 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/status` | Device, WiFi, MQTT, display and last message |
+| GET | `/api/status` | Device, WiFi, MQTT, PNMT, display and last message |
 | GET / PUT | `/api/config` | Read (secrets masked) / write and apply the configuration |
 | GET | `/api/wifi/scan` | Scan for networks |
 | POST | `/api/message` | Show a pop-up (same JSON as MQTT `cmd/message`) |
 | POST | `/api/panel?action=wake\|sleep\|page&page=n` | Control the panel |
+| POST | `/api/pnmt?action=heartbeat\|reset-counter` | Send a heartbeat now / start the frame counter at 1 again |
 | GET / POST / DELETE | `/api/background` | Download / upload (multipart, raw RGB565) / remove the background |
 | POST | `/api/ota` | Firmware update (multipart) |
 | POST | `/api/reboot`, `/api/factory-reset` | Device actions |
@@ -118,6 +124,7 @@ Not yet tested on the device. If something does not work, check:
 5. **Flicker while changing brightness** — if it also flickers at a steady partial brightness, try other PWM frequencies (e.g. 1 kHz or 44 kHz); if any redraw glitches the image, it is likely PSRAM bandwidth (lower `freq_write`).
 6. **PSRAM reported as 0** — check `board_build.arduino.memory_type = qio_opi` for the N16R8 module.
 7. **Built-in sensor not detected** — the serial log prints all devices found on I2C1 (touch is 0x38). The sensor is assumed to be an SHT20 at 0x40 on the touch bus (SDA 15 / SCL 6); adjust `src/hw/climate_sensor.cpp` if the schematic says otherwise.
+8. **PNMT** — BOOT appears in PNMTD with the version, heartbeats arrive, a queued `ping` returns `pong`; see [PNMT.md](PNMT.md) §7.
 
 ## Reference Projects
 

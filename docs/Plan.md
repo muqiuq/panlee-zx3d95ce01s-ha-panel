@@ -2,6 +2,7 @@
 
 Wall-mounted touch remote for Home Assistant on the Panlee ZX3D95CE01S-TR-V12 (see [Board.md](Board.md)).
 All panel ↔ HA communication runs over MQTT. Configuration and programming happen through an on-device web interface.
+Optional PNMT-UDP node alongside MQTT, see [PNMT.md](PNMT.md).
 
 ## 1. Goals
 
@@ -19,6 +20,7 @@ All panel ↔ HA communication runs over MQTT. Configuration and programming hap
 flowchart LR
     HA[Home Assistant] <-- MQTT --> Broker[(MQTT Broker)]
     Broker <-- MQTT --> Panel
+    PNMTD[PNMTD] <-- UDP 5028 --> Panel
     subgraph Panel[ESP32-S3 Panel]
         UI[LVGL UI] <--> Core[App Core / State]
         Core <--> MQTT[MQTT Service]

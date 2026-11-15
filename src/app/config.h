@@ -49,6 +49,21 @@ struct MqttConfig {
     String discoveryPrefix = "homeassistant";
 };
 
+enum class PnmtSuite : uint8_t { None = 0, HmacSha1_64 = 11 };
+
+struct PnmtConfig {
+    bool enabled = false;
+    String host;
+    uint16_t port = 5028;
+    uint32_t deviceId = 0;
+    PnmtSuite suite = PnmtSuite::HmacSha1_64;
+    String key;  // 32 hex characters
+    uint16_t heartbeatSeconds = 60;
+    bool requestAck = true;
+    uint16_t responseTimeoutMs = 2000;
+    bool allowCommands = true;
+};
+
 struct DisplayConfig {
     uint16_t dimSeconds = 30;
     uint16_t sleepSeconds = 60;
@@ -120,6 +135,7 @@ struct PageConfig {
 struct Config {
     WifiConfig wifi;
     MqttConfig mqtt;
+    PnmtConfig pnmt;
     DisplayConfig display;
     ThemeConfig theme;
     TimeConfig time;

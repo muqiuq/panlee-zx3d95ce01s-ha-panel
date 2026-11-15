@@ -4,10 +4,12 @@
 #include <WiFi.h>
 #include <esp_system.h>
 
+#include "app/app.h"
 #include "app/config.h"
 #include "hw/climate_sensor.h"
 #include "detail.h"
 #include "net/mqtt_service.h"
+#include "net/pnmt_client.h"
 #include "net/wifi_manager.h"
 #include "theme.h"
 #include "version.h"
@@ -18,6 +20,7 @@ namespace {
 
 lv_obj_t* wifiLabel = nullptr;
 lv_obj_t* mqttLabel = nullptr;
+lv_obj_t* pnmtLabel = nullptr;
 lv_obj_t* deviceLabel = nullptr;
 
 const char* resetReasonName() {
@@ -43,6 +46,22 @@ String sensorText() {
         return "waiting...";
     }
     return String(app::panelTemperature(), 1) + " °C, " + String(app::panelHumidity(), 0) + " %";
+}
+
+String pnmtText() {
+    const auto& p = app::config.pnmt;
+    if (!p.enabled) {
+        return "Disabled";
+    }
+    const net::PnmtStats& s = net::pnmtStats();
+    char buf[260];
+    const long ago = s.lastAnswerMs ? static_cast<long>((millis() - s.lastAnswerMs) / 1000) : -1;
+    snprintf(buf, sizeof(buf), "Server: %s:%u (id %lu, %s)\nState: %s, last answer %s%s\nCounter: %lu  Sent: %lu  Timeouts: %lu",
+             p.host.c_str(), p.port, static_cast<unsigned long>(p.deviceId),
+             p.suite == app::PnmtSuite::None ? "NONE" : "HMAC-SHA1/64", net::pnmtStateName(),
+             ago < 0 ? "never" : String(ago).c_str(), ago < 0 ? "" : " s ago", static_cast<unsigned long>(s.fcnt),
+             static_cast<unsigned long>(s.sent), static_cast<unsigned long>(s.timeouts));
+    return buf;
 }
 
 lv_obj_t* addSection(lv_obj_t* parent, const char* title) {
@@ -85,6 +104,8 @@ void systemPageTick() {
                           mqtt.host.isEmpty() ? "-" : mqtt.host.c_str(), mqtt.port, mqtt.baseTopic.c_str(),
                           net::mqttStateName());
 
+    lv_label_set_text(pnmtLabel, pnmtText().c_str());
+
     const uint32_t up = millis() / 1000;
     lv_label_set_text_fmt(deviceLabel,
                           "Firmware: %s (%s %s)\nUptime: %lud %02lu:%02lu:%02lu\n"
@@ -103,7 +124,7 @@ void systemPageTick() {
 namespace {
 
 void rebootClicked(lv_event_t*) {
-    runConfirmed(true, "Reboot the panel now?", []() { ESP.restart(); });
+    runConfirmed(true, "Reboot the panel now?", []() { app::restartNow(app::RestartReason::Command); });
 }
 
 }  // namespace
@@ -125,6 +146,7 @@ void systemPageBuild(lv_obj_t* content) {
 
     wifiLabel = addSection(scr, LV_SYMBOL_WIFI "  WiFi");
     mqttLabel = addSection(scr, LV_SYMBOL_UPLOAD "  MQTT");
+    pnmtLabel = addSection(scr, LV_SYMBOL_SHUFFLE "  PNMT");
     deviceLabel = addSection(scr, LV_SYMBOL_LIST "  Device");
 
     lv_obj_t* about = addSection(scr, LV_SYMBOL_HOME "  About");
@@ -145,6 +167,7 @@ void systemPageBuild(lv_obj_t* content) {
 void systemPageReset() {
     wifiLabel = nullptr;
     mqttLabel = nullptr;
+    pnmtLabel = nullptr;
     deviceLabel = nullptr;
 }
 

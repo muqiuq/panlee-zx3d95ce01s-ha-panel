@@ -29,6 +29,13 @@ main>section{display:none}main>section.on{display:block}
 h2{font:600 13px var(--mono);margin:0 0 10px;color:var(--a2);text-transform:uppercase;letter-spacing:.06em}
 h2::before{content:"// ";color:var(--m)}
 .muted{color:var(--m)}
+.warn{color:var(--w);border:1px solid #6b5310;border-radius:6px;padding:6px 9px;font-size:14px}
+.err{color:var(--e)}.err:empty{display:none}
+input.bad{border-color:var(--e);outline-color:var(--e)}
+.tbl{border-collapse:collapse;width:100%;font-size:13px}
+.tbl th,.tbl td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--b);vertical-align:top}
+.tbl td:first-child,.tbl td:nth-child(2){font-family:var(--mono);overflow-wrap:anywhere}
+.tbl th{color:var(--m);font-weight:500}
 button{font:inherit;font-size:14px;color:var(--t);background:var(--p2);border:1px solid var(--b);border-radius:6px;padding:7px 12px;cursor:pointer}
 button:hover{border-color:var(--m)}
 button.pri{background:#143826;border-color:#2b7a52;color:#c4f7dc}
@@ -68,7 +75,7 @@ progress{width:100%}
 </style>
 </head>
 <body>
-<header><h1>HA Panel</h1><span id="hid"></span><div class="badges"><span id="bWifi" class="bd">wifi</span><span id="bMqtt" class="bd">mqtt</span><span id="bDisp" class="bd">display</span></div></header>
+<header><h1>HA Panel</h1><span id="hid"></span><div class="badges"><span id="bWifi" class="bd">wifi</span><span id="bMqtt" class="bd">mqtt</span><span id="bPnmt" class="bd" hidden>pnmt</span><span id="bDisp" class="bd">display</span></div></header>
 <nav id="nav"></nav>
 <main>
 <section id="s-status"><div class="cards" id="statusCards"></div></section>
@@ -207,9 +214,33 @@ progress{width:100%}
       <p class="muted" id="mqttHelp"></p>
     </div>
     <div class="card">
+      <h2>PNMT</h2>
+      <label class="f chk"><input type="checkbox" data-k="pnmt.enabled" data-after="pnmtUi"><span>Enabled</span></label>
+      <div class="g2">
+        <label class="f"><span>Server host</span><input data-k="pnmt.host" maxlength="64" data-after="pnmtUi"></label>
+        <label class="f"><span>Port</span><input type="number" min="1" max="65535" data-k="pnmt.port"></label>
+        <label class="f"><span>Device ID</span><input type="number" min="1" max="4294967295" data-k="pnmt.deviceId" data-after="pnmtUi"></label>
+        <label class="f"><span>Suite</span><select data-k="pnmt.suite" data-after="pnmtUi"><option value="hmac-sha1-64">HMAC-SHA1/64</option><option value="none">NONE (no authentication)</option></select></label>
+      </div>
+      <p class="warn" id="pnmtNone">NONE is unauthenticated: anyone who can spoof the server address and guess the counter can send commands to this panel. Use it only on a trusted network, or turn off "Allow commands".</p>
+      <label class="f" id="pnmtKeyF"><span>Key (32 hex characters, ******** = keep the stored key)</span><input id="pnmtKey" data-k="pnmt.key" maxlength="32" autocomplete="off" spellcheck="false" data-after="pnmtUi"></label>
+      <div class="g2">
+        <label class="f"><span>Heartbeat every (s, 10-3600)</span><input type="number" min="10" max="3600" data-k="pnmt.heartbeatSeconds"></label>
+        <label class="f"><span>Response timeout (ms, 200-10000)</span><input type="number" min="200" max="10000" step="100" data-k="pnmt.responseTimeoutMs"></label>
+      </div>
+      <label class="f chk"><input type="checkbox" data-k="pnmt.requestAck"><span>Request an ACK for heartbeats</span></label>
+      <label class="f chk"><input type="checkbox" data-k="pnmt.allowCommands"><span>Allow commands (off = heartbeats only)</span></label>
+      <p class="err" id="pnmtErr"></p>
+      <h2>Status</h2>
+      <div id="pnmtSt" class="muted"></div>
+      <div class="row" style="margin-top:10px"><button id="pnmtHb">Send heartbeat now</button><button class="del" id="pnmtRc">Reset counter</button></div>
+      <p class="muted">Commands queued in PNMT arrive with the next heartbeat; "Send heartbeat now" fetches them right away. Reset the counter only after you reset this node's counter in the PNMT admin (e.g. after a full flash erase).</p>
+    </div>
+    <div class="card">
       <h2>Web interface</h2>
       <label class="f"><span>Password (user "admin", empty = no login)</span><input type="password" data-k="web.password" maxlength="64" autocomplete="new-password"></label>
     </div>
+    <div class="card full"><h2>PNMT commands</h2><p class="muted" id="pnmtNode"></p><div id="pnmtSheet"></div><p class="muted">STATUS: 0 OK, 1 unknown command, 2 invalid argument, 3 failed, 4 busy, 128 commands disabled.</p></div>
   </div>
 </section>
 
@@ -302,6 +333,18 @@ function fmtBytes(b){return b>1048576?(b/1048576).toFixed(1)+' MB':(b/1024).toFi
 function fmtUp(s){const d=Math.floor(s/86400),hh=Math.floor(s/3600)%24,m=Math.floor(s/60)%60;return(d?d+'d ':'')+hh+'h '+m+'m '+(s%60)+'s'}
 function kv(pairs){return h('dl',{className:'kv'},pairs.filter(p=>p[1]!==undefined&&p[1]!=='').flatMap(([k,v])=>[h('dt',{},k),h('dd',{},v)]))}
 function card(title,...kids){return h('div',{className:'card'},h('h2',{},title),...kids)}
+const PST={0:'OK',1:'unknown command',2:'invalid argument',3:'failed',4:'busy',128:'commands disabled'};
+function pnmtKv(p){return p.enabled?kv([['State',p.state],['Server',p.serverIp],['Last answer',p.lastAnswerAgo<0?'never':fmtUp(p.lastAnswerAgo)+' ago'],['Frame counter',p.fcnt],['Sent / answered',p.sent+' / '+p.answered],['Timeouts / rejected',p.timeouts+' / '+p.rejected],['Commands run',p.commands],
+  ['Last command',p.lastCommand?'#'+p.lastCommandId+' '+p.lastCommand+' -> '+p.lastStatus+' '+(PST[p.lastStatus]||''):''],['Last reject',p.lastReject]]):h('p',{className:'muted'},'Disabled.')}
+const PC=[['cmd/wake','cmd/wake'],['cmd/sleep','cmd/sleep'],['cmd/brightness <10-255>','cmd/brightness 120'],['cmd/page <n>','cmd/page 2'],
+ ['cmd/message <text or JSON>','cmd/message Dinner is ready','OK (answer via MQTT, or poll get/message)'],['cmd/reboot','cmd/reboot','OK, then restart (BOOT reason 5)'],
+ ['get/state','get/state','JSON: page, pages, display, brightness'],['get/sensor','get/sensor','JSON: temperature, humidity (STATUS 3 without sensor)'],
+ ['get/message','get/message','JSON: id, open, answer, time of the last pop-up'],['get/info','get/info','JSON: version, uptime, ip, rssi, heapInternal, psram, mqtt'],['ping','ping','pong']];
+function tbl(head,rows){return h('table',{className:'tbl'},h('tr',{},head.map(x=>h('th',{},x))),rows.map(r=>h('tr',{},r.map(x=>h('td',{},x)))))}
+function renderPnmtSheet(){
+  $('#pnmtSheet').replaceChildren(tbl(['Command','Example','RESULT'],PC.map(([c,e,r])=>[c,e,r||'OK'])));
+  if(saved)$('#pnmtNode').textContent='Queue these as UTF-8 commands for this node in the PNMT admin (device ID '+saved.pnmt.deviceId+', suite '+saved.pnmt.suite+'). They run with the next heartbeat. The cmd/* paths are the same as the MQTT topics below the base topic.';
+}
 async function loadStatus(){
   try{status=await api('/api/status')}catch(e){$('#bWifi').className='bd e';return}
   const s=status,d=s.device,w=s.wifi,m=s.mqtt;
@@ -309,6 +352,8 @@ async function loadStatus(){
   $('#bWifi').textContent='wifi '+w.state.toLowerCase();$('#bWifi').className='bd '+(w.state==='Connected'?'ok':'w');
   $('#bMqtt').textContent='mqtt '+m.state;$('#bMqtt').className='bd '+(m.connected?'ok':m.state==='not configured'?'w':'e');
   $('#bDisp').textContent='display '+s.display.state;$('#bDisp').className='bd ok';
+  const p=s.pnmt;$('#bPnmt').hidden=!p.enabled;$('#bPnmt').textContent='pnmt '+p.state;$('#bPnmt').className='bd '+(p.state==='ok'?'ok':p.problem?'e':'w');
+  $('#pnmtSt').replaceChildren(pnmtKv(p));
   $('#fwInfo').textContent='Running '+d.firmware+' (built '+d.build+'), '+fmtBytes(d.sketchFree)+' free for updates.';
   $('#mqttHelp').textContent='Panel publishes '+m.baseTopic+'/status, '+m.baseTopic+'/telemetry and listens on '+m.baseTopic+'/cmd/{reboot|wake|sleep|brightness|page|message}.';
   $('#msgTopic').textContent=m.baseTopic+'/cmd/message';$('#msgRespTopic').textContent=m.baseTopic+'/message/response';
@@ -318,6 +363,7 @@ async function loadStatus(){
     card('Device',kv([['Hostname',d.hostname],['Firmware',d.firmware],['Build',d.build],['Time',d.time],['Uptime',fmtUp(d.uptime)],['Reset reason',d.resetReason],['Watchdog',d.watchdogSeconds+' s'],['Heap',fmtBytes(d.heapFree)+' / '+fmtBytes(d.heapTotal)],['PSRAM',fmtBytes(d.psramFree)+' / '+fmtBytes(d.psramTotal)],['Flash',fmtBytes(d.flash)],['Filesystem',fmtBytes(d.fsUsed)+' / '+fmtBytes(d.fsTotal)],['Chip',d.chip+' rev '+d.chipRevision+', '+d.cores+' cores @ '+d.cpuMhz+' MHz']])),
     card('WiFi',kv([['State',w.state],['SSID',w.ssid],['RSSI',w.rssi+' dBm'],['Channel',w.channel],['IP',w.ip],['Subnet',w.subnet],['Gateway',w.gateway],['DNS',w.dns],['MAC',w.mac],['BSSID',w.bssid],['Setup AP',w.apSsid],['AP IP',w.apIp],['Offline for',w.offlineSeconds?fmtUp(w.offlineSeconds):''],['Reboot on loss',w.rebootOnLoss?'after '+w.rebootAfterMinutes+' min':'off']])),
     card('MQTT',kv([['State',m.state],['Broker',m.host?m.host+':'+m.port:'-'],['Base topic',m.baseTopic]])),
+    card('PNMT',pnmtKv(p)),
     card('Display',kv([['State',s.display.state],['Page',s.display.page+' / '+s.display.pages],['Background',s.display.background?'yes':'no']])),
     card('Built-in sensor',s.sensor.available?kv([['Temperature',s.sensor.temperature!==undefined?s.sensor.temperature+' °C':'waiting...'],['Humidity',s.sensor.humidity!==undefined?s.sensor.humidity+' %':''],['Raw',s.sensor.rawTemperature!==undefined?s.sensor.rawTemperature+' °C / '+s.sensor.rawHumidity+' %':''],['MQTT topic',m.baseTopic+'/sensor']]):h('p',{className:'muted'},'No SHT20 sensor detected (I2C1, address 0x40).')),
     card('About',kv([['Author',s.author.name],['Email',s.author.email],['Web',s.author.web]])));
@@ -415,7 +461,23 @@ async function loadBackground(){
 }
 
 // ---------- network ----------
+const KEYRE=/^([0-9a-fA-F]{32}|\*{8}|)$/;
+window.pnmtUi=function(){
+  if(!cfg)return;const p=cfg.pnmt,k=$('#pnmtKey'),ok=KEYRE.test(p.key||'');
+  $('#pnmtNone').hidden=p.suite!=='none';$('#pnmtKeyF').hidden=p.suite==='none';k.classList.toggle('bad',!ok);
+  $('#pnmtErr').textContent=pnmtProblem()||'';
+}
+function pnmtProblem(){const p=cfg.pnmt;
+  if(!KEYRE.test(p.key||''))return'PNMT key must be exactly 32 hex characters (0-9, a-f).';
+  if(!p.enabled)return'';
+  if(!p.host)return'PNMT server host is missing.';
+  if(!(p.deviceId>=1&&p.deviceId<=4294967295))return'PNMT device ID must be 1-4294967295.';
+  if(p.suite!=='none'&&!p.key)return'HMAC-SHA1/64 needs a key.';
+}
 function setupNetwork(){
+  $('#pnmtHb').onclick=async()=>{try{await api('/api/pnmt?action=heartbeat',{method:'POST'});toast('Heartbeat sent');setTimeout(loadStatus,2500)}catch(e){toast(e.message,1)}};
+  $('#pnmtRc').onclick=async()=>{if(!confirm('Start the PNMT frame counter at 1 again?\n\nOnly do this right after you reset this node\'s counter in the PNMT admin.'))return;
+    try{await api('/api/pnmt?action=reset-counter',{method:'POST'});toast('Frame counter reset');loadStatus()}catch(e){toast(e.message,1)}};
   $('#scan').onclick=async e=>{e.preventDefault();$('#scan').disabled=true;$('#scan').textContent='...';
     try{const nets=await api('/api/wifi/scan');const seen=new Set();$('#ssids').replaceChildren(...nets.filter(n=>n.ssid&&!seen.has(n.ssid)&&seen.add(n.ssid)).map(n=>h('option',{value:n.ssid},n.rssi+' dBm'+(n.secure?'':' (open)'))));toast(nets.length+' networks found')}catch(err){toast(err.message,1)}
     $('#scan').disabled=false;$('#scan').textContent='Scan'};
@@ -442,8 +504,9 @@ function setupSystem(){
 }
 
 // ---------- config ----------
-async function loadConfig(){cfg=await api('/api/config');saved=JSON.parse(JSON.stringify(cfg));clearDirty();bindAll();renderPages();renderColors();renderPreview()}
+async function loadConfig(){cfg=await api('/api/config');saved=JSON.parse(JSON.stringify(cfg));clearDirty();bindAll();pnmtUi();renderPnmtSheet();renderPages();renderColors();renderPreview()}
 async function save(){
+  const err=pnmtProblem();if(err){showTab('network');toast(err,1);return}
   $('#save').disabled=true;
   try{await api('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});toast('Saved and applied');await loadConfig();setTimeout(loadStatus,1500)}
   catch(e){toast('Save failed: '+e.message,1)}
@@ -452,7 +515,7 @@ async function save(){
 
 async function init(){
   buildNav();setupPageControls();setupAppearance();setupNetwork();setupSystem();
-  $('#save').onclick=save;$('#discard').onclick=()=>{cfg=JSON.parse(JSON.stringify(saved));clearDirty();bindAll();renderPages();renderColors();renderPreview()};
+  $('#save').onclick=save;$('#discard').onclick=()=>{cfg=JSON.parse(JSON.stringify(saved));clearDirty();bindAll();pnmtUi();renderPages();renderColors();renderPreview()};
   showTab(TABS.some(t=>t[0]===location.hash.slice(1))?location.hash.slice(1):'status');
   try{await loadConfig()}catch(e){toast('Cannot load config: '+e.message,1)}
   loadStatus();setInterval(()=>{if(!document.hidden)loadStatus()},5000);

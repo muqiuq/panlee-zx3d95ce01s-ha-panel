@@ -3,17 +3,20 @@
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_attr.h>
+#include <esp_system.h>
 #include <esp_task_wdt.h>
 
+#include "commands.h"
 #include "hw/climate_sensor.h"
 #include "hw/display.h"
 #include "net/mqtt_service.h"
+#include "net/pnmt_client.h"
 #include "net/web_portal.h"
 #include "net/wifi_manager.h"
 #include "power.h"
 #include "ui/background.h"
 #include "ui/lvgl_port.h"
-#include "ui/message.h"
 #include "ui/page_manager.h"
 #include "ui/ui.h"
 #include "version.h"
@@ -23,9 +26,16 @@ namespace app {
 namespace {
 
 constexpr uint32_t kTelemetryIntervalMs = 60000;
+constexpr uint32_t kRestartMagic = 0x52535400;  // "RST" + reason in the low byte
 
+// Survives software restarts: the reason of a restart this firmware asked for.
+RTC_NOINIT_ATTR uint32_t restartMarker;
+
+uint8_t bootReason = 0;
 bool uiReady = false;
 uint32_t restartAtMs = 0;
+RestartReason restartReason = RestartReason::Software;
+bool telemetryRequested = false;
 uint32_t lastTelemetryMs = 0;
 uint32_t lastSensorPublishMs = 0;
 float publishedTemperature = NAN;
@@ -33,6 +43,25 @@ float publishedHumidity = NAN;
 uint32_t seenConnections = 0;
 bool mdnsStarted = false;
 uint32_t lastWifiOkMs = 0;
+
+uint8_t computeBootReason() {
+    const uint32_t marker = restartMarker;
+    restartMarker = 0;
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return 1;
+        case ESP_RST_TASK_WDT:
+        case ESP_RST_INT_WDT:
+        case ESP_RST_WDT: return 2;
+        case ESP_RST_BROWNOUT: return 3;
+        case ESP_RST_PANIC: return 128;
+        case ESP_RST_SW:
+            if ((marker & 0xFFFFFF00u) == kRestartMagic) {
+                return static_cast<uint8_t>(marker & 0xFF);
+            }
+            return 4;
+        default: return 0;
+    }
+}
 
 void configureTime() {
     configTzTime(config.time.timezone.c_str(), config.time.ntpServer.c_str());
@@ -60,6 +89,7 @@ void publishTelemetry() {
     doc["brightness"] = config.display.brightness;
     doc["display"] = powerStateName();
     doc["page"] = ui::currentPage();
+    doc["pnmt"] = net::pnmtStateName();
     String out;
     serializeJson(doc, out);
     net::mqttPublish(config.mqtt.baseTopic + "/telemetry", out, true);
@@ -205,37 +235,19 @@ void maintainSensorPublishing(bool force) {
     }
 }
 
-void handleCommand(const String& cmd, const String& payload) {
-    if (cmd == "reboot") {
-        scheduleRestart(500);
-    } else if (cmd == "wake") {
-        powerWake();
-    } else if (cmd == "sleep") {
-        powerSleep();
-    } else if (cmd == "brightness") {
-        config.display.brightness = constrain(payload.toInt(), 10, 255);
-        powerApply();
-        publishTelemetry();
-    } else if (cmd == "page") {
-        const long page = payload.toInt();
-        if (page >= 1) {
-            powerWake();
-            ui::showPage(static_cast<size_t>(page - 1));
-        }
-    } else if (cmd == "message") {
-        String error;
-        if (!ui::messageShow(payload, error)) {
-            log_w("Message rejected: %s", error.c_str());
-        }
-    }
-}
-
 void processMqtt() {
     const String cmdPrefix = config.mqtt.baseTopic + "/cmd/";
     net::MqttMessage msg;
     for (int i = 0; i < 16 && net::mqttPoll(msg); ++i) {
         if (msg.topic.startsWith(cmdPrefix)) {
-            handleCommand(msg.topic.substring(cmdPrefix.length()), msg.payload);
+            const String path = msg.topic.substring(config.mqtt.baseTopic.length() + 1);
+            const CommandResult r = runCommand(path, msg.payload);
+            if (r.status != 0) {
+                log_w("MQTT %s rejected: %s", path.c_str(), r.result.c_str());
+            }
+            if (r.restart) {
+                scheduleRestart(500, RestartReason::Command);
+            }
         } else {
             ui::dispatch(msg.topic, msg.payload);
         }
@@ -249,7 +261,8 @@ void processMqtt() {
         lastTelemetryMs = millis();
         maintainSensorPublishing(true);
     }
-    if (net::mqttConnected() && millis() - lastTelemetryMs > kTelemetryIntervalMs) {
+    if (net::mqttConnected() && (telemetryRequested || millis() - lastTelemetryMs > kTelemetryIntervalMs)) {
+        telemetryRequested = false;
         lastTelemetryMs = millis();
         publishTelemetry();
     }
@@ -275,7 +288,7 @@ void maintainWifiWatchdog() {
     }
     if (millis() - lastWifiOkMs > w.rebootAfterMinutes * 60000UL) {
         Serial.printf("WiFi lost for %u min, rebooting\n", w.rebootAfterMinutes);
-        ESP.restart();
+        restartNow(RestartReason::Software);
     }
 }
 
@@ -285,7 +298,16 @@ uint32_t wifiOfflineSeconds() {
     return (millis() - lastWifiOkMs) / 1000;
 }
 
+uint8_t bootReasonCode() {
+    return bootReason;
+}
+
+void requestTelemetry() {
+    telemetryRequested = true;
+}
+
 void setup() {
+    bootReason = computeBootReason();
     Serial.begin(115200);
 
     // Reboot if the main loop hangs for 30 s.
@@ -314,6 +336,7 @@ void setup() {
     net::mqttBegin();
     configureMqtt();
     net::webBegin();
+    net::pnmtBegin();
 
     Serial.printf("Ready. Heap %u, PSRAM %u\n", ESP.getFreeHeap(), ESP.getFreePsram());
 }
@@ -326,12 +349,13 @@ void loop() {
     maintainWifiWatchdog();
     hw::climateLoop();
     processMqtt();
+    net::pnmtLoop();
     if (uiReady) {
         powerLoop();
         ui::lvglLoop();
     }
     if (restartAtMs && static_cast<int32_t>(millis() - restartAtMs) >= 0) {
-        ESP.restart();
+        restartNow(restartReason);
     }
     delay(5);
 }
@@ -351,13 +375,21 @@ void applyConfig(const Config& previous) {
         configureTime();
     }
     configureMqtt();
+    net::pnmtConfigure();
 }
 
-void scheduleRestart(uint32_t delayMs) {
+void scheduleRestart(uint32_t delayMs, RestartReason reason) {
+    restartReason = reason;
     restartAtMs = millis() + delayMs;
     if (restartAtMs == 0) {
         restartAtMs = 1;
     }
+}
+
+void restartNow(RestartReason reason) {
+    restartMarker = kRestartMagic | static_cast<uint8_t>(reason);
+    delay(50);
+    ESP.restart();
 }
 
 }  // namespace app

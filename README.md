@@ -33,6 +33,10 @@ Everything is configured through a built-in web interface; all communication wit
 - **MQTT discovery** for the panel itself: WiFi signal, uptime, display state, brightness, reboot, wake, built-in temperature & humidity and a `notify` entity for messages
 - Availability (LWT) and periodic telemetry
 
+**PNMT-UDP**
+
+- Optional PNMT-UDP v1 node (HMAC-SHA1/64 or NONE): BOOT, HEARTBEAT, and COMMANDs answered with CMD_RESULT (see [PNMT-UDP](#pnmt-udp))
+
 ## Hardware
 
 | Component | Specification |
@@ -81,7 +85,7 @@ Further firmware updates can be installed from the web interface (**System → F
 | Topic | Direction | Payload |
 |---|---|---|
 | `<base>/status` | panel → HA | `online` / `offline` (retained) |
-| `<base>/telemetry` | panel → HA | JSON: rssi, ip, uptime, heap, brightness, display state, page |
+| `<base>/telemetry` | panel → HA | JSON: rssi, ip, uptime, heap, brightness, display state, page, pnmt |
 | `<base>/sensor` | panel → HA | JSON: temperature, humidity of the built-in sensor (every 5 min or on change) |
 | `<base>/cmd/reboot` · `wake` · `sleep` | HA → panel | any |
 | `<base>/cmd/brightness` | HA → panel | 10–255 |
@@ -143,14 +147,31 @@ Thermostat tile settings:
 | Current temperature state topic | `homeassistant/climate/living_room/current_temperature` |
 | Target temperature command topic | `panel/living/climate/set` |
 
+## PNMT-UDP
+
+The panel can also be a PNMT-UDP v1 node (subset): it sends **BOOT** after every start and a **HEARTBEAT** every
+60 s (configurable), and runs the **COMMAND**s PNMTD delivers in the answer, replying with **CMD_RESULT**.
+Configure it under **Network → PNMT**. Commands are UTF-8 text `<path>[ <argument>]`:
+
+| Command | RESULT |
+|---|---|
+| `cmd/wake`, `cmd/sleep`, `cmd/brightness 120`, `cmd/page 2`, `cmd/message Dinner is ready` | `OK` |
+| `cmd/reboot` | `OK`, then restart (BOOT reason 5) |
+| `get/state` · `get/sensor` · `get/message` · `get/info` | JSON |
+| `ping` | `pong` |
+
+PNMT node setup: key family HMAC-SHA1, suite HMAC-SHA1/64 and/or NONE, session mode without JOIN.
+Details: [docs/PNMT.md](docs/PNMT.md), protocol: [docs/PNMT-UDP.md](docs/PNMT-UDP.md).
+
 ## Project Structure
 
 ```
 src/
-  app/    config, power management, orchestration (MQTT commands, discovery, telemetry)
+  app/    config, power management, orchestration (discovery, telemetry), command dispatcher (MQTT + PNMT)
   hw/     display, touch and backlight (LovyanGFX)
-  net/    WiFi manager, MQTT task, web server / REST API / OTA
+  net/    WiFi manager, MQTT task, web server / REST API / OTA, PNMT-UDP client
   ui/     LVGL pages, tiles, detail pages, pop-ups, settings & system pages, theme
+lib/pnmt/ PNMT-UDP v1 codec (platform-independent; host tests: pio test -e native)
 web/      web interface (embedded into the firmware at build time)
 tools/    build scripts
 docs/     board notes, plan, development notes

@@ -51,7 +51,7 @@ void readSecret(JsonVariantConst v, String& target) {
 template <typename T>
 void readNum(JsonVariantConst v, T& target, T lo, T hi) {
     if (v.is<float>() || v.is<long>()) {
-        target = static_cast<T>(constrain(v.as<float>(), static_cast<float>(lo), static_cast<float>(hi)));
+        target = static_cast<T>(constrain(v.as<double>(), static_cast<double>(lo), static_cast<double>(hi)));
     }
 }
 
@@ -69,6 +69,10 @@ void putStr(JsonObject o, const char* key, const String& value) {
 
 void putSecret(JsonObject o, const char* key, const String& value, bool mask) {
     o[key] = (mask && !value.isEmpty()) ? String(kMask) : value;
+}
+
+const char* suiteName(PnmtSuite s) {
+    return s == PnmtSuite::None ? "none" : "hmac-sha1-64";
 }
 
 void tileFromJson(JsonVariantConst j, TileConfig& t) {
@@ -196,6 +200,20 @@ void configFromJson(JsonVariantConst j, Config& c) {
         c.mqtt.baseTopic.remove(c.mqtt.baseTopic.length() - 1);
     }
 
+    JsonVariantConst p = j["pnmt"];
+    readBool(p["enabled"], c.pnmt.enabled);
+    readStr(p["host"], c.pnmt.host, 64);
+    readNum<uint16_t>(p["port"], c.pnmt.port, 1, 65535);
+    readNum<uint32_t>(p["deviceId"], c.pnmt.deviceId, 0, 0xFFFFFFFFUL);
+    if (p["suite"].is<const char*>()) {
+        c.pnmt.suite = strcmp(p["suite"].as<const char*>(), "none") == 0 ? PnmtSuite::None : PnmtSuite::HmacSha1_64;
+    }
+    readSecret(p["key"], c.pnmt.key);
+    readNum<uint16_t>(p["heartbeatSeconds"], c.pnmt.heartbeatSeconds, 10, 3600);
+    readBool(p["requestAck"], c.pnmt.requestAck);
+    readNum<uint16_t>(p["responseTimeoutMs"], c.pnmt.responseTimeoutMs, 200, 10000);
+    readBool(p["allowCommands"], c.pnmt.allowCommands);
+
     JsonVariantConst d = j["display"];
     readNum<uint16_t>(d["dimSeconds"], c.display.dimSeconds, 0, 3600);
     readNum<uint16_t>(d["sleepSeconds"], c.display.sleepSeconds, 0, 3600);
@@ -263,6 +281,18 @@ void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets) {
     m["baseTopic"] = c.mqtt.baseTopic;
     m["discovery"] = c.mqtt.discovery;
     m["discoveryPrefix"] = c.mqtt.discoveryPrefix;
+
+    JsonObject p = doc["pnmt"].to<JsonObject>();
+    p["enabled"] = c.pnmt.enabled;
+    p["host"] = c.pnmt.host;
+    p["port"] = c.pnmt.port;
+    p["deviceId"] = c.pnmt.deviceId;
+    p["suite"] = suiteName(c.pnmt.suite);
+    putSecret(p, "key", c.pnmt.key, maskSecrets);
+    p["heartbeatSeconds"] = c.pnmt.heartbeatSeconds;
+    p["requestAck"] = c.pnmt.requestAck;
+    p["responseTimeoutMs"] = c.pnmt.responseTimeoutMs;
+    p["allowCommands"] = c.pnmt.allowCommands;
 
     JsonObject d = doc["display"].to<JsonObject>();
     d["dimSeconds"] = c.display.dimSeconds;

@@ -1,0 +1,7 @@
+{
+  "name": "pnmt",
+  "version": "1.0.0",
+  "description": "PNMT-UDP v1 codec subset (NONE, HMAC-SHA1/64; HEARTBEAT, BOOT, CMD_RESULT, ACK, COMMAND)",
+  "frameworks": "*",
+  "platforms": "*"
+}
