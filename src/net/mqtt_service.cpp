@@ -3,7 +3,9 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
+#include <topics.h>
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <mutex>
@@ -14,6 +16,10 @@ namespace {
 
 constexpr size_t kMaxQueue = 64;
 constexpr uint32_t kRetryMs = 5000;
+constexpr int kForeignBurst = 32;
+constexpr size_t kSearchMaxBytes = 128 * 1024;
+constexpr uint32_t kSearchQuietMs = 1500;  // no more answers for this long: the search is complete
+constexpr uint32_t kSearchMaxMs = 10000;
 
 std::mutex mutex;
 MqttSettings pendingSettings;
@@ -31,7 +37,30 @@ WiFiClient wifiClient;
 PubSubClient client(wifiClient);
 MqttSettings active;
 
+// The state says who may use `found`: the MQTT task while Requested or Running, otherwise the main loop.
+enum class Search : uint8_t { Idle, Requested, Running, Done, Failed };
+std::atomic<Search> search{Search::Idle};
+topics::Collector found;
+
+// Used by the MQTT task only.
+uint32_t searchStartMs = 0;
+uint32_t searchAnswerMs = 0;
+bool foreignMessage = false;
+
+// False for messages that only a search subscribed to.
+bool isForPanel(const String& topic) {
+    return topic.startsWith(active.baseTopic + "/cmd/") ||
+           std::find(active.topics.begin(), active.topics.end(), topic) != active.topics.end();
+}
+
 void onMessage(char* topic, byte* payload, unsigned int length) {
+    if (search == Search::Running && found.add(topic, reinterpret_cast<const char*>(payload), length)) {
+        searchAnswerMs = millis();
+    }
+    foreignMessage = !isForPanel(topic);
+    if (foreignMessage) {
+        return;
+    }
     MqttMessage msg;
     msg.topic = topic;
     msg.payload.concat(reinterpret_cast<const char*>(payload), length);
@@ -59,6 +88,41 @@ void connect() {
     lastState = MQTT_CONNECTED;
     connected = true;
     ++connectionCount;
+}
+
+// One message per pass is enough for the panel, but the answers to a search come by the hundreds.
+void receive() {
+    int n = 0;
+    do {
+        foreignMessage = false;
+        client.loop();
+    } while (foreignMessage && ++n < kForeignBurst && wifiClient.available());
+}
+
+void maintainSearch() {
+    const uint32_t now = millis();
+    if (search == Search::Requested) {
+        for (const std::string& f : found.filters()) {
+            client.subscribe(f.c_str());
+        }
+        searchStartMs = searchAnswerMs = now;
+        search = Search::Running;
+    } else if (search == Search::Running &&
+               (found.full() || now - searchAnswerMs > kSearchQuietMs || now - searchStartMs > kSearchMaxMs)) {
+        for (const std::string& f : found.filters()) {
+            if (!isForPanel(f.c_str())) {
+                client.unsubscribe(f.c_str());
+            }
+        }
+        found.end();
+        search = Search::Done;
+    }
+}
+
+void failSearch() {
+    if (search == Search::Requested || search == Search::Running) {
+        search = Search::Failed;
+    }
 }
 
 void flushOutbound() {
@@ -101,19 +165,22 @@ void task(void*) {
 
         if (active.host.isEmpty() || WiFi.status() != WL_CONNECTED) {
             connected = false;
+            failSearch();
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
 
         if (!client.connected()) {
             connected = false;
+            failSearch();
             if (firstAttempt || millis() - lastAttemptMs > kRetryMs) {
                 firstAttempt = false;
                 lastAttemptMs = millis();
                 connect();
             }
         } else {
-            client.loop();
+            receive();
+            maintainSearch();
             flushOutbound();
         }
         vTaskDelay(pdMS_TO_TICKS(10));
@@ -180,6 +247,29 @@ const char* mqttStateName() {
 
 uint32_t mqttConnectionCount() {
     return connectionCount;
+}
+
+bool mqttSearchStart(const std::vector<std::string>& filters) {
+    if (!connected || mqttSearchState() == MqttSearchState::Running) {
+        return false;
+    }
+    found.begin(filters, kSearchMaxBytes);
+    search = Search::Requested;
+    return true;
+}
+
+MqttSearchState mqttSearchState() {
+    switch (search.load()) {
+        case Search::Requested:
+        case Search::Running: return MqttSearchState::Running;
+        case Search::Done: return MqttSearchState::Done;
+        case Search::Failed: return MqttSearchState::Failed;
+        default: return MqttSearchState::Idle;
+    }
+}
+
+const std::string& mqttSearchResult() {
+    return found.json();
 }
 
 }  // namespace net

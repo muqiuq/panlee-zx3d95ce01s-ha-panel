@@ -4,6 +4,7 @@
 #include <esp_random.h>
 
 #include "app/config.h"
+#include "app/log.h"
 
 namespace net {
 
@@ -32,7 +33,7 @@ void startAccessPoint() {
     WiFi.mode(WIFI_AP_STA);
     WiFi.softAP(apSsidValue.c_str(), apPasswordValue.c_str());
     state = WifiState::AccessPoint;
-    log_i("AP %s started, IP %s", apSsidValue.c_str(), WiFi.softAPIP().toString().c_str());
+    app::logInfo("AP %s started, IP %s", apSsidValue.c_str(), WiFi.softAPIP().toString().c_str());
 }
 
 void startStation() {
@@ -61,7 +62,7 @@ void wifiLoop() {
         case WifiState::Connecting:
             if (connected) {
                 state = WifiState::Connected;
-                log_i("WiFi connected, IP %s", WiFi.localIP().toString().c_str());
+                app::logInfo("WiFi connected, IP %s", WiFi.localIP().toString().c_str());
             } else if (millis() - connectStartedMs > kConnectTimeoutMs) {
                 startAccessPoint();
             }

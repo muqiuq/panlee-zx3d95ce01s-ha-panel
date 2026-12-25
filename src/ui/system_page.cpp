@@ -150,7 +150,7 @@ void systemPageBuild(lv_obj_t* content) {
     deviceLabel = addSection(scr, LV_SYMBOL_LIST "  Device");
 
     lv_obj_t* about = addSection(scr, LV_SYMBOL_HOME "  About");
-    lv_label_set_text(about, "Philipp Albrecht\nphilipp@uisa.ch\nwww.uisa.ch");
+    lv_label_set_text(about, AUTHOR_NAME "\n" AUTHOR_EMAIL "\n" AUTHOR_WEB);
 
     lv_obj_t* btn = lv_button_create(scr);
     lv_obj_set_size(btn, lv_pct(100), 56);

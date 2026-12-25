@@ -28,6 +28,9 @@ enum class TileType : uint8_t {
     PanelClimate,
 };
 
+// Largest font for the value of a tile; longer texts use a smaller one.
+enum class ValueSize : uint8_t { Large, Medium, Small };
+
 const char* tileTypeName(TileType type);
 TileType tileTypeFromName(const char* name);
 
@@ -114,6 +117,8 @@ struct TileConfig {
     String commandTopic;
     String valueTopic;
     String valueCommandTopic;
+    String modeTopic;
+    String modeCommandTopic;
     String payloadOn = "ON";
     String payloadOff = "OFF";
     String payload;
@@ -124,6 +129,7 @@ struct TileConfig {
     float max = 100;
     float step = 1;
     uint8_t decimals = 1;
+    ValueSize valueSize = ValueSize::Large;
     uint8_t page = 0;
 };
 
@@ -158,7 +164,8 @@ void configBegin();
 bool configSave();
 void configFactoryReset();
 
-void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets);
+// `allKeys` also writes the texts of tiles that are empty (they are left out in the stored file).
+void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets, bool allKeys = false);
 // Merges `j` onto `c`; masked secrets keep their current value. Values are clamped.
 void configFromJson(JsonVariantConst j, Config& c);
 

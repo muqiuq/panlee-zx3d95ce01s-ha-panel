@@ -65,6 +65,8 @@ input[type=range]{padding:0;accent-color:var(--a)}
 .preview .pt{position:absolute;border-radius:9px;padding:6px;font-size:11px}
 .preview .pt b{display:block;font-size:20px;font-weight:600}
 .preview .nav{position:absolute;left:0;right:0;bottom:0;height:26px;font-size:11px;display:flex;align-items:center;justify-content:center}
+#con{height:min(60vh,560px);overflow:auto;margin:0 0 10px;padding:10px;background:#080b10;border:1px solid var(--b);border-radius:6px;font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}#con b{color:var(--a);font-weight:600}
+pre.yaml{margin:0;padding:10px;overflow-x:auto;background:#080b10;border:1px solid var(--b);border-radius:6px;font:13px/1.45 var(--mono)}
 canvas{border-radius:10px;border:1px solid var(--b);max-width:100%}
 progress{width:100%}
 #savebar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:10px 16px;background:#1d2a1f;border-top:1px solid #2b7a52;z-index:10}
@@ -124,8 +126,190 @@ progress{width:100%}
       </div>
     </div>
     <div class="grid" id="tileGrid"></div>
+    <div class="row">
+      <button id="entFind" title="Search MQTT for the entities published by mqtt_statestream">Find Home Assistant entities</button>
+      <select id="entBase" title="Base topic of mqtt_statestream" style="width:auto" hidden></select>
+      <button id="entAll" title="Add new pages with every thermostat that has no tile yet, and Heat / Off to the existing tiles" hidden>Add all thermostats</button>
+      <span class="muted" id="entInfo"></span>
+    </div>
   </div>
   <div class="card full" id="tileEditor"></div>
+</section>
+
+<section id="s-ha">
+  <div class="cards">
+    <div class="card full">
+      <h2>1. Publish the entities</h2>
+      <p class="muted">Sends the values of all thermostats, sensors, switches and automations to the panel. If <code>mqtt_statestream:</code> already exists in your file, change it instead of adding a second one.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Goes into <code>configuration.yaml</code>, then restart Home Assistant.</span></div>
+      <pre class="yaml">
+mqtt_statestream:
+  base_topic: ha
+  publish_attributes: true
+  include:
+    domains:
+      - climate
+      - sensor
+      - switch
+      - automation
+</pre>
+    </div>
+    <div class="card full">
+      <h2>2. Automation: thermostats</h2>
+      <p class="muted">Lets the panel set the target temperature and Heat / Off, for all thermostats.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Settings &rarr; Automations &amp; scenes &rarr; Create automation &rarr; &#8942; &rarr; Edit in YAML: replace everything, save.</span></div>
+      <pre class="yaml">
+alias: Panel climate commands
+description: Target temperature and Heat / Off from the wall panel
+mode: queued
+max: 20
+triggers:
+  - trigger: mqtt
+    topic: panel/climate/+/+
+variables:
+  entity: "climate.{{ trigger.topic.split('/')[2] }}"
+  command: "{{ trigger.topic.split('/')[3] }}"
+conditions:
+  - condition: template
+    value_template: "{{ entity in states.climate | map(attribute='entity_id') | list }}"
+actions:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ command == 'set_temperature' and is_number(trigger.payload) }}"
+        sequence:
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ entity }}"
+            data:
+              temperature: "{{ trigger.payload | float }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ command == 'set_hvac_mode' and trigger.payload in ['heat', 'off'] }}"
+        sequence:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: "{{ entity }}"
+            data:
+              hvac_mode: "{{ trigger.payload }}"
+</pre>
+    </div>
+    <div class="card full">
+      <h2>3. Automation: switches</h2>
+      <p class="muted">Lets the panel turn switches on and off. Switches with "heizung" in their entity ID are ignored, so that heating relays are only controlled by their thermostat; adapt this to your names.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Settings &rarr; Automations &amp; scenes &rarr; Create automation &rarr; &#8942; &rarr; Edit in YAML: replace everything, save.</span></div>
+      <pre class="yaml">
+alias: Panel switch commands
+description: Switches on and off from the wall panel
+mode: queued
+max: 20
+triggers:
+  - trigger: mqtt
+    topic: panel/switch/+/set
+variables:
+  entity: "switch.{{ trigger.topic.split('/')[2] }}"
+conditions:
+  - condition: template
+    value_template: "{{ entity in states.switch | map(attribute='entity_id') | list }}"
+  - condition: template
+    value_template: "{{ 'heizung' not in entity }}"
+  - condition: template
+    value_template: "{{ trigger.payload in ['ON', 'OFF'] }}"
+actions:
+  - action: "switch.turn_{{ trigger.payload | lower }}"
+    target:
+      entity_id: "{{ entity }}"
+</pre>
+    </div>
+    <div class="card full">
+      <h2>4. Automation: automations</h2>
+      <p class="muted">Lets the panel run automations and turn them on and off. Run ignores the conditions of the automation. The panel's own automations are left out.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Settings &rarr; Automations &amp; scenes &rarr; Create automation &rarr; &#8942; &rarr; Edit in YAML: replace everything, save.</span></div>
+      <pre class="yaml">
+alias: Panel automation commands
+description: Runs, enables and disables automations from the wall panel
+mode: parallel
+max: 20
+triggers:
+  - trigger: mqtt
+    topic: panel/automation/+/+
+variables:
+  entity: "automation.{{ trigger.topic.split('/')[2] }}"
+  command: "{{ trigger.topic.split('/')[3] }}"
+  own:
+    - automation.panel_climate_commands
+    - automation.panel_switch_commands
+    - automation.panel_automation_commands
+conditions:
+  - condition: template
+    value_template: "{{ entity in states.automation | map(attribute='entity_id') | list }}"
+  - condition: template
+    value_template: "{{ entity not in own }}"
+actions:
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ command == 'run' }}"
+        sequence:
+          - action: automation.trigger
+            target:
+              entity_id: "{{ entity }}"
+            data:
+              skip_condition: true
+      - conditions:
+          - condition: template
+            value_template: "{{ command == 'set' and trigger.payload in ['ON', 'OFF'] }}"
+        sequence:
+          - action: "automation.turn_{{ trigger.payload | lower }}"
+            target:
+              entity_id: "{{ entity }}"
+</pre>
+    </div>
+    <div class="card full">
+      <h2>Optional: Shelly H&amp;T as MQTT sensor</h2>
+      <p class="muted">Replace the name and the device ID; add further sensors to the same list. With <code>expire_after</code> the sensor becomes unavailable after 3 hours without a report, e.g. when the battery is empty.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Goes into <code>configuration.yaml</code>, then restart Home Assistant.</span></div>
+      <pre class="yaml">
+mqtt:
+  sensor:
+    - unique_id: kitchen-temp
+      name: "Kitchen Temperature"
+      state_topic: "shellies/shellyplusht-DEVICE_ID/status/temperature:0"
+      value_template: "{{ value_json.tC }}"
+      unit_of_measurement: "°C"
+      device_class: temperature
+      state_class: measurement
+      expire_after: 10800
+</pre>
+    </div>
+    <div class="card full">
+      <h2>Optional automation: temperature sensor lost</h2>
+      <p class="muted">A thermostat keeps heating with the last value when its sensor fails. This shows a notification in Home Assistant. Replace the entity IDs with your sensors; MQTT sensors need <code>expire_after</code>.</p>
+      <div class="row"><button class="pri" data-copy>Copy</button><span class="muted">Settings &rarr; Automations &amp; scenes &rarr; Create automation &rarr; &#8942; &rarr; Edit in YAML: replace everything, save.</span></div>
+      <pre class="yaml">
+alias: Temperature sensor lost
+description: Warns when a thermostat has lost its sensor
+mode: queued
+triggers:
+  - trigger: state
+    entity_id:
+      - sensor.kitchen_temperature
+      - sensor.living_room_temperature
+    to: unavailable
+    for: "00:05:00"
+conditions: []
+actions:
+  - action: persistent_notification.create
+    data:
+      title: Temperature sensor lost
+      message: "{{ trigger.to_state.name }} is not reporting. Check the battery and the heating."
+</pre>
+    </div>
+    <div class="card full">
+      <h2>Afterwards</h2>
+      <p class="muted">Open the <b>Pages &amp; Tiles</b> tab and click "Find Home Assistant entities". An entity appears after its first change since the restart.</p>
+    </div>
+  </div>
 </section>
 
 <section id="s-look">
@@ -244,6 +428,15 @@ progress{width:100%}
   </div>
 </section>
 
+<section id="s-console">
+  <div class="card">
+    <h2>Console</h2>
+    <pre id="con"></pre>
+    <form class="row" id="conForm" style="flex-wrap:nowrap"><input id="conIn" placeholder="help" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Command"><button class="pri">Run</button></form>
+    <p class="muted">Same commands as on the serial console. Passwords are shown in the output, but not in the log. Without a web password, anyone in the network can read them here.</p>
+  </div>
+</section>
+
 <section id="s-system">
   <div class="cards">
     <div class="card">
@@ -282,12 +475,12 @@ async function api(path,opts){const r=await fetch(path,opts);const ct=r.headers.
 const get=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function set(o,p,v){const ks=p.split('.');const last=ks.pop();ks.reduce((a,k)=>a[k]??(a[k]={}),o)[last]=v}
 
-const TABS=[['status','Status'],['message','Message'],['pages','Pages & Tiles'],['look','Appearance'],['display','Display'],['network','Network'],['system','System']];
-let cfg=null,saved=null,dirty=false,status=null,sp=0,st=0;
+const TABS=[['status','Status'],['message','Message'],['pages','Pages & Tiles'],['ha','Home Assistant'],['look','Appearance'],['display','Display'],['network','Network'],['console','Console'],['system','System']];
+let cfg=null,saved=null,dirty=false,stale=false,status=null,sp=0,st=0;
 
 const TYPES={
  empty:{n:'Empty',f:[]},
- thermostat:{n:'Thermostat',c:1,d:{min:5,max:30,step:0.5,decimals:1},f:[['stateTopic','Target temperature state topic'],['valueTopic','Current temperature state topic'],['commandTopic','Target temperature command topic'],['min','Min','n'],['max','Max','n'],['step','Step','n'],['decimals','Decimals','n']]},
+ thermostat:{n:'Thermostat',c:1,d:{min:5,max:30,step:0.5,decimals:1},f:[['stateTopic','Target temperature state topic'],['valueTopic','Current temperature state topic'],['commandTopic','Target temperature command topic'],['modeTopic','Mode state topic (heat / off)'],['modeCommandTopic','Mode command topic (receives heat / off)'],['min','Min','n'],['max','Max','n'],['step','Step','n'],['decimals','Decimals','n']]},
  switch:{n:'Switch',c:1,f:[['stateTopic','State topic'],['commandTopic','Command topic'],['payloadOn','Payload on'],['payloadOff','Payload off'],['labelOn','Label on'],['labelOff','Label off']]},
  light:{n:'Light',c:1,d:{min:0,max:255},f:[['stateTopic','State topic'],['commandTopic','Command topic'],['payloadOn','Payload on'],['payloadOff','Payload off'],['valueTopic','Brightness state topic'],['valueCommandTopic','Brightness command topic'],['min','Brightness min','n'],['max','Brightness max','n']]},
  cover:{n:'Cover / blind',c:1,d:{min:0,max:100},f:[['stateTopic','State topic (open / closed / opening / closing)'],['commandTopic','Command topic (receives OPEN / STOP / CLOSE)'],['valueTopic','Position state topic (0-100)'],['valueCommandTopic','Position command topic (0-100)']]},
@@ -304,6 +497,20 @@ const TYPES={
 };
 const ICONS=['','power','home','settings','bell','charge','tint','audio','play','up','down','warning','eye','eye_close','wifi','refresh','list','bars','image','gps','call','envelope','ok','loop','shuffle','video','battery','bluetooth','keyboard','drive','file','right'];
 const TILE_DEFAULTS={title:'',icon:'',color:'',confirm:false,payloadOn:'ON',payloadOff:'OFF',min:0,max:100,step:1,decimals:1,page:0};
+const MAX_PAGES=10,PAGE_TILES=4;
+// Home Assistant entities that can fill a tile. s = state topic prefix (<base>/<domain>/<object id>), id = object id, a = values of the attributes listed in `attrs`.
+// `tiles` are the choices for one entity (g = group in the list), `skip` hides object ids.
+const ENTITIES={
+ climate:{n:'thermostats',attrs:['min_temp','max_temp','target_temp_step'],
+  tiles:[{g:'Thermostats',type:'thermostat',tile:(s,id,a)=>({stateTopic:s+'/temperature',valueTopic:s+'/current_temperature',commandTopic:'panel/climate/'+id+'/set_temperature',modeTopic:s+'/state',modeCommandTopic:'panel/climate/'+id+'/set_hvac_mode',min:a.min_temp,max:a.max_temp,step:a.target_temp_step})}]},
+ sensor:{n:'sensors',attrs:['unit_of_measurement'],
+  tiles:[{g:'Sensors',type:'sensor',tile:(s,id,a)=>({stateTopic:s+'/state',unit:panelText(a.unit_of_measurement,8)})}]},
+ switch:{n:'switches',attrs:[],
+  tiles:[{g:'Switches',type:'switch',tile:(s,id)=>({stateTopic:s+'/state',commandTopic:'panel/switch/'+id+'/set'})}]},
+ automation:{n:'automations',attrs:[],skip:/^panel_(climate|switch|automation)_commands$/,
+  tiles:[{g:'Run automation',type:'button',tile:(s,id)=>({commandTopic:'panel/automation/'+id+'/run'})},
+   {g:'Automation on / off',type:'switch',tile:(s,id)=>({stateTopic:s+'/state',commandTopic:'panel/automation/'+id+'/set'})}]},
+};
 const PRESETS={
  dark:{bg:'#101418',tileBg:'#1E252D',text:'#FFFFFF',textSecondary:'#9AA4AE',accent:'#4FC3F7',on:'#FFB300',off:'#5F6B76',warning:'#E53935',dialog:'#1A2129',tileOpacity:85},
  light:{bg:'#ECEFF1',tileBg:'#FFFFFF',text:'#1B1F23',textSecondary:'#5F6B76',accent:'#0277BD',on:'#F57C00',off:'#9AA4AE',warning:'#C62828',dialog:'#F5F7F8',tileOpacity:90},
@@ -325,7 +532,7 @@ function bindAll(){
 function showValues(){$$('[data-show]').forEach(e=>e.textContent=get(cfg,e.dataset.show));$('#opaVal').textContent=cfg.theme.tileOpacity+'%'}
 
 // ---------- tabs ----------
-function showTab(id){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===id));$$('main>section').forEach(s=>s.classList.toggle('on',s.id==='s-'+id));location.hash=id;if(id==='look')loadBackground()}
+function showTab(id){$$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===id));$$('main>section').forEach(s=>s.classList.toggle('on',s.id==='s-'+id));location.hash=id;if(id==='look')loadBackground();if(id==='console')$('#conIn').focus()}
 function buildNav(){const n=$('#nav');TABS.forEach(([id,label])=>n.append(h('button',{'data-t':id,on:{click:()=>showTab(id)}},label)))}
 
 // ---------- status ----------
@@ -347,8 +554,9 @@ function renderPnmtSheet(){
 }
 async function loadStatus(){
   try{status=await api('/api/status')}catch(e){$('#bWifi').className='bd e';return}
+  if(stale)reloadStale();
   const s=status,d=s.device,w=s.wifi,m=s.mqtt;
-  $('#hid').textContent=d.hostname+' · '+(w.ip!=='0.0.0.0'?w.ip:(w.apIp||''));
+  $('#hid').textContent='v'+d.firmware+' · '+d.hostname+' · '+(w.ip!=='0.0.0.0'?w.ip:(w.apIp||''));
   $('#bWifi').textContent='wifi '+w.state.toLowerCase();$('#bWifi').className='bd '+(w.state==='Connected'?'ok':'w');
   $('#bMqtt').textContent='mqtt '+m.state;$('#bMqtt').className='bd '+(m.connected?'ok':m.state==='not configured'?'w':'e');
   $('#bDisp').textContent='display '+s.display.state;$('#bDisp').className='bd ok';
@@ -374,7 +582,7 @@ function renderPages(){
   if(sp>=cfg.pages.length)sp=cfg.pages.length-1;
   const tabs=$('#pageTabs');tabs.replaceChildren();
   cfg.pages.forEach((p,i)=>tabs.append(h('button',{className:'ptab'+(i===sp?' on':''),on:{click:()=>{sp=i;st=0;renderPages()}}},(i+1)+'. '+(p.name||'(unnamed)'))));
-  tabs.append(h('button',{disabled:cfg.pages.length>=10,on:{click:addPage}},'+ Page'));
+  tabs.append(h('button',{disabled:cfg.pages.length>=MAX_PAGES,on:{click:addPage}},'+ Page'));
   const page=cfg.pages[sp];
   $('#pageName').value=page.name||'';
   $('#pageLeft').disabled=sp===0;$('#pageRight').disabled=sp===cfg.pages.length-1;$('#pageDel').disabled=cfg.pages.length<=1;
@@ -382,13 +590,16 @@ function renderPages(){
   page.tiles.forEach((t,i)=>grid.append(h('button',{className:'tile'+(i===st?' on':'')+(t.type==='empty'?' empty':''),on:{click:()=>{st=i;renderPages()}}},h('b',{},TYPES[t.type]?.n||t.type),h('span',{},t.title||''))));
   renderTileEditor();
 }
-function addPage(){cfg.pages.push({name:'Page '+(cfg.pages.length+1),tiles:[0,1,2,3].map(()=>({type:'empty'}))});sp=cfg.pages.length-1;st=0;markDirty();renderPages()}
+// Settings that are null or undefined keep the default.
+function newTile(type,settings){return Object.assign({type},TILE_DEFAULTS,TYPES[type].d,Object.fromEntries(Object.entries(settings).filter(([,v])=>v!=null)))}
+function newPage(name,tiles){return{name,tiles:Array.from({length:PAGE_TILES},(_,i)=>tiles[i]||{type:'empty'})}}
+function addPage(){cfg.pages.push(newPage('Page '+(cfg.pages.length+1),[]));sp=cfg.pages.length-1;st=0;markDirty();renderPages()}
 function field(label,input){return h('label',{className:'f'},h('span',{},label),input)}
 function renderTileEditor(){
   const ed=$('#tileEditor');const tile=cfg.pages[sp].tiles[st];const def=TYPES[tile.type]||TYPES.empty;
   const upd=(k,v)=>{tile[k]=v;markDirty();renderPagesKeepEditor()};
-  const typeSel=h('select',{on:{change:e=>{const ty=e.target.value;const nt=Object.assign({type:ty},TILE_DEFAULTS,TYPES[ty].d||{},{title:tile.title||''});cfg.pages[sp].tiles[st]=nt;markDirty();renderPages()}}},Object.entries(TYPES).map(([k,v])=>h('option',{value:k,selected:k===tile.type},v.n)));
-  const kids=[h('h2',{},'Tile '+(st+1)+' on page '+(sp+1)),field('Type',typeSel)];
+  const typeSel=h('select',{on:{change:e=>{const ty=e.target.value;cfg.pages[sp].tiles[st]=newTile(ty,{title:tile.title});markDirty();renderPages()}}},Object.entries(TYPES).map(([k,v])=>h('option',{value:k,selected:k===tile.type},v.n)));
+  const kids=[h('h2',{},'Tile '+(st+1)+' on page '+(sp+1)),h('div',{id:'entPick'}),field('Type',typeSel)];
   if(tile.type!=='empty'){
     const common=h('div',{className:'g3'},
       field('Title',h('input',{value:tile.title||'',maxLength:32,on:{input:e=>upd('title',e.target.value)}})),
@@ -399,6 +610,7 @@ function renderTileEditor(){
     kids.push(common);
     if(def.c)kids.push(h('label',{className:'f chk'},h('input',{type:'checkbox',checked:!!tile.confirm,on:{change:e=>upd('confirm',e.target.checked)}}),h('span',{},'Ask "Are you sure?" before sending commands')));
     const g=h('div',{className:'g2'});
+    if(!['scene','button','media','page_link'].includes(tile.type))g.append(field('Value size',h('select',{on:{change:e=>upd('valueSize',e.target.value)}},[['large','Large (smaller if too long)'],['medium','Medium'],['small','Small']].map(([v,n])=>h('option',{value:v,selected:v===(tile.valueSize||'large')},n)))));
     def.f.forEach(([k,label,kind])=>{
       let input;
       if(kind==='p')input=h('select',{on:{change:e=>upd(k,Number(e.target.value))}},cfg.pages.map((p,i)=>h('option',{value:i,selected:i===(tile[k]||0)},(i+1)+'. '+(p.name||''))));
@@ -409,7 +621,7 @@ function renderTileEditor(){
     kids.push(g);
     if(def.c&&tile.type!=='scene'&&tile.type!=='button')kids.push(h('p',{className:'muted'},'Tapping this tile opens a detail page with the controls.'));
   }
-  ed.replaceChildren(...kids);
+  ed.replaceChildren(...kids);renderEntityPick();
 }
 function renderPagesKeepEditor(){const g=$('#tileGrid').children[st];const t=cfg.pages[sp].tiles[st];if(g){g.querySelector('span').textContent=t.title||''}}
 function setupPageControls(){
@@ -418,6 +630,83 @@ function setupPageControls(){
   $('#pageLeft').onclick=()=>move(-1);$('#pageRight').onclick=()=>move(1);
   $('#pageDel').onclick=()=>{if(confirm('Delete page "'+cfg.pages[sp].name+'"?')){cfg.pages.splice(sp,1);sp=Math.max(0,sp-1);markDirty();renderPages()}};
   $('#pageShow').onclick=()=>panel('page',sp+1);
+}
+
+// ---------- Home Assistant entities ----------
+// mqtt_statestream publishes every attribute as a retained, JSON-encoded message: <base>/<domain>/<object id>/<attribute>.
+let entities=[],entBase='';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+// The panel's fonts have ASCII and the degree sign only, and it cuts texts after `max` bytes.
+const LETTERS={ä:'ae',ö:'oe',ü:'ue',Ä:'Ae',Ö:'Oe',Ü:'Ue',ß:'ss',ø:'o',Ø:'O',æ:'ae',Æ:'Ae',µ:'u',μ:'u','€':'EUR','Ω':'Ohm','Ω':'Ohm','–':'-','’':"'"};
+function panelText(v,max){
+  let s=String(v??'').normalize('NFC').replace(/[^\x20-\x7e]/g,c=>LETTERS[c]??c).normalize('NFKD').replace(/[^\x20-\x7e°]/g,'').trim();
+  while(new TextEncoder().encode(s).length>max)s=s.slice(0,-1);
+  return s;
+}
+function readEntities(messages){
+  const found={};
+  for(const[topic,payload]of messages){
+    const p=topic.split('/'),attr=p.pop(),s=p.join('/'),id=p.pop(),domain=p.pop();
+    if(!ENTITIES[domain]||ENTITIES[domain].skip?.test(id))continue;
+    try{(found[s]??={s,id,domain,base:p.join('/'),a:{}}).a[attr]=JSON.parse(payload)}catch(e){}
+  }
+  return Object.values(found).map(e=>{const name=String(e.a.friendly_name||e.id),title=panelText(name,32)||e.id.slice(0,32);
+    return{...e,name,tiles:ENTITIES[e.domain].tiles.map(t=>newTile(t.type,{title,...t.tile(e.s,e.id,e.a)}))}}).sort((x,y)=>x.name.localeCompare(y.name));
+}
+const entitiesOf=domain=>entities.filter(e=>e.base===entBase&&e.domain===domain);
+// Drawn separately from the tile editor, so a finished search does not interrupt typing there.
+function renderEntityPick(){
+  if(!entities.length){$('#entPick').replaceChildren();return}
+  const pick=e=>{const[i,k]=e.target.value.split(':'),chosen=entities[i]?.tiles[k],tile=cfg.pages[sp].tiles[st];
+    if(chosen&&(tile.type==='empty'||confirm('Replace tile "'+(tile.title||TYPES[tile.type].n)+'"?'))){cfg.pages[sp].tiles[st]={...chosen};markDirty()}
+    renderPages()};
+  $('#entPick').replaceChildren(field('Fill from Home Assistant',h('select',{on:{change:pick}},h('option',{value:''},'(choose an entity)'),
+    Object.entries(ENTITIES).flatMap(([domain,d])=>d.tiles.map((t,k)=>h('optgroup',{label:t.g},
+      entitiesOf(domain).map(e=>h('option',{value:entities.indexOf(e)+':'+k},e.name+' ('+domain+'.'+e.id+')'))))))));
+}
+function renderEntities(truncated){
+  const bases=[...new Set(entities.map(e=>e.base))].sort();
+  if(!bases.includes(entBase))entBase=bases[0]||'';
+  $('#entBase').hidden=bases.length<2;$('#entBase').replaceChildren(...bases.map(b=>h('option',{value:b,selected:b===entBase},b)));
+  $('#entAll').hidden=!entitiesOf('climate').length;
+  $('#entInfo').textContent=entities.length?'Found '+Object.entries(ENTITIES).map(([domain,d])=>entitiesOf(domain).length+' '+d.n).join(', ')+(truncated?'. Incomplete: too many entities, publish fewer with mqtt_statestream.':'. Choose one in the tile below.')
+    :'Nothing found. mqtt_statestream needs publish_attributes: true and a base_topic without "/", and an entity appears after its first change. See the Home Assistant tab.';
+  renderEntityPick();
+}
+async function findEntities(){
+  const filters=Object.entries(ENTITIES).flatMap(([domain,d])=>['friendly_name',...d.attrs].map(a=>'+/'+domain+'/+/'+a));
+  $('#entFind').disabled=true;$('#entInfo').textContent='Searching...';
+  try{
+    await api('/api/mqtt/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(filters)});
+    let r;do{await sleep(500);r=await api('/api/mqtt/search')}while(r.running);
+    entities=readEntities(r.messages);renderEntities(r.truncated);
+  }catch(e){$('#entInfo').textContent='';toast(e.message,1)}
+  $('#entFind').disabled=false;
+}
+function addThermostats(){
+  const known=cfg.pages.flatMap(p=>p.tiles).filter(t=>t.type==='thermostat'),tiles=[];let completed=0;
+  for(const{tiles:[tile]}of entitiesOf('climate')){
+    const mine=known.filter(t=>t.stateTopic===tile.stateTopic);
+    if(!mine.length)tiles.push({...tile});
+    // Tiles from before the Heat / Off buttons.
+    for(const t of mine)if(!t.modeTopic&&!t.modeCommandTopic){t.modeTopic=tile.modeTopic;t.modeCommandTopic=tile.modeCommandTopic;completed++}
+  }
+  if(completed){markDirty();renderPages();toast('Heat / Off added to '+completed+' thermostats');if(!tiles.length)return}
+  const room=(MAX_PAGES-cfg.pages.length)*PAGE_TILES;
+  if(!tiles.length){toast('All thermostats already have a tile');return}
+  if(!room){toast('No room for another page',1);return}
+  sp=cfg.pages.length;st=0;
+  for(let i=0;i<Math.min(tiles.length,room);i+=PAGE_TILES)cfg.pages.push(newPage('Heating'+(i?' '+(i/PAGE_TILES+1):''),tiles.slice(i,i+PAGE_TILES)));
+  markDirty();renderPages();
+  toast(tiles.length>room?'Only '+room+' of '+tiles.length+' thermostats fit':tiles.length+' thermostats added',tiles.length>room);
+}
+function setupEntities(){$('#entFind').onclick=findEntities;$('#entAll').onclick=addThermostats;$('#entBase').onchange=e=>{entBase=e.target.value;renderEntities()}}
+
+// ---------- Home Assistant setup ----------
+// The Clipboard API needs HTTPS, which the panel does not have: copy the selected text instead.
+function setupHa(){
+  $$('[data-copy]').forEach(b=>b.onclick=()=>{const s=getSelection();s.selectAllChildren(b.closest('.card').querySelector('pre'));
+    if(document.execCommand('copy')){s.removeAllRanges();toast('Copied')}else toast('Press Ctrl+C or Cmd+C to copy the selected text')});
 }
 
 // ---------- appearance ----------
@@ -483,6 +772,23 @@ function setupNetwork(){
     $('#scan').disabled=false;$('#scan').textContent='Scan'};
 }
 
+// ---------- console ----------
+function setupConsole(){
+  const out=$('#con'),inp=$('#conIn'),hist=[];let pos=0,busy=false;
+  const put=(...n)=>{out.append(...n);out.scrollTop=out.scrollHeight};
+  $('#conForm').onsubmit=async e=>{e.preventDefault();const line=inp.value.trim();if(!line||busy)return;
+    if(hist[hist.length-1]!==line)hist.push(line);pos=hist.length;inp.value='';
+    if(line.toLowerCase()==='clear'){out.replaceChildren();return}
+    put(h('b',{},'panel> '),line+'\n');busy=true;
+    // The command may change settings: reload them before a "Save" could write the old ones back.
+    const changes=/^(set|config|wifi)\s/i.test(line);if(changes){if(dirty)toast('Your unsaved changes may overwrite this',1);else stale=true}
+    try{const r=await fetch('/api/cli',{method:'POST',headers:{'Content-Type':'text/plain'},body:line});if(!r.ok)throw new Error(r.statusText||r.status);put(await r.text());
+      if(changes)setTimeout(loadStatus,500);
+    }catch(err){put('No answer: '+err.message+'\n')}
+    busy=false};
+  inp.onkeydown=e=>{const d=e.key==='ArrowUp'?-1:e.key==='ArrowDown'?1:0;if(!d)return;e.preventDefault();pos=Math.max(0,Math.min(hist.length,pos+d));inp.value=hist[pos]||''};
+}
+
 // ---------- system ----------
 async function panel(action,page){try{await api('/api/panel?action='+action+(page?'&page='+page:''),{method:'POST'});toast('Panel: '+action)}catch(e){toast(e.message,1)}}
 function setupSystem(){
@@ -504,8 +810,12 @@ function setupSystem(){
 }
 
 // ---------- config ----------
-async function loadConfig(){cfg=await api('/api/config');saved=JSON.parse(JSON.stringify(cfg));clearDirty();bindAll();pnmtUi();renderPnmtSheet();renderPages();renderColors();renderPreview()}
+async function loadConfig(){useConfig(await api('/api/config'))}
+// Settings changed in the console: retried with every status update, e.g. after moving to another WiFi.
+async function reloadStale(){try{const c=await api('/api/config');if(!dirty)useConfig(c)}catch(e){}}
+function useConfig(c){cfg=c;stale=false;saved=JSON.parse(JSON.stringify(cfg));clearDirty();bindAll();pnmtUi();renderPnmtSheet();renderPages();renderColors();renderPreview()}
 async function save(){
+  if(stale){toast('Settings were changed in the console: discard your changes first',1);return}
   const err=pnmtProblem();if(err){showTab('network');toast(err,1);return}
   $('#save').disabled=true;
   try{await api('/api/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(cfg)});toast('Saved and applied');await loadConfig();setTimeout(loadStatus,1500)}
@@ -514,8 +824,8 @@ async function save(){
 }
 
 async function init(){
-  buildNav();setupPageControls();setupAppearance();setupNetwork();setupSystem();
-  $('#save').onclick=save;$('#discard').onclick=()=>{cfg=JSON.parse(JSON.stringify(saved));clearDirty();bindAll();pnmtUi();renderPages();renderColors();renderPreview()};
+  buildNav();setupPageControls();setupEntities();setupHa();setupAppearance();setupNetwork();setupConsole();setupSystem();
+  $('#save').onclick=save;$('#discard').onclick=()=>{cfg=JSON.parse(JSON.stringify(saved));clearDirty();if(stale)reloadStale();bindAll();pnmtUi();renderPages();renderColors();renderPreview()};
   showTab(TABS.some(t=>t[0]===location.hash.slice(1))?location.hash.slice(1):'status');
   try{await loadConfig()}catch(e){toast('Cannot load config: '+e.message,1)}
   loadStatus();setInterval(()=>{if(!document.hidden)loadStatus()},5000);

@@ -13,7 +13,13 @@ struct CommandResult {
 
 // Paths: cmd/wake, cmd/sleep, cmd/brightness, cmd/page, cmd/message, cmd/reboot, get/state, get/sensor,
 // get/message, get/info, ping
-CommandResult runCommand(const String& path, const String& arg);
+// True for the paths listed above.
+bool isCommandPath(const String& path);
+constexpr size_t kCommandPathCount = 11;
+extern const char* const kCommandPaths[kCommandPathCount];
+
+// `source` ("mqtt", "pnmt") logs the command; the CLI logs its lines itself.
+CommandResult runCommand(const String& path, const String& arg, const char* source = nullptr);
 
 // Splits "<path> <argument>" (PNMT command text).
 void splitCommand(const String& text, String& path, String& arg);

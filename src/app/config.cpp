@@ -5,6 +5,7 @@
 #include <WiFi.h>
 
 #include "hw/climate_sensor.h"
+#include "log.h"
 
 #if __has_include("secrets.h")
 #include "secrets.h"
@@ -26,6 +27,8 @@ const char* const kTypeNames[] = {
     "empty", "thermostat", "switch", "light", "cover", "sensor", "binary_sensor",
     "scene", "button", "media", "lock", "fan", "clock", "page_link", "panel_climate",
 };
+
+const char* const kValueSizeNames[] = {"large", "medium", "small"};
 
 String limited(JsonVariantConst v, const String& fallback, size_t maxLen) {
     if (!v.is<const char*>()) {
@@ -61,8 +64,8 @@ void readBool(JsonVariantConst v, bool& target) {
     }
 }
 
-void putStr(JsonObject o, const char* key, const String& value) {
-    if (!value.isEmpty()) {
+void putStr(JsonObject o, const char* key, const String& value, bool always) {
+    if (always || !value.isEmpty()) {
         o[key] = value;
     }
 }
@@ -85,6 +88,8 @@ void tileFromJson(JsonVariantConst j, TileConfig& t) {
     readStr(j["commandTopic"], t.commandTopic, 128);
     readStr(j["valueTopic"], t.valueTopic, 128);
     readStr(j["valueCommandTopic"], t.valueCommandTopic, 128);
+    readStr(j["modeTopic"], t.modeTopic, 128);
+    readStr(j["modeCommandTopic"], t.modeCommandTopic, 128);
     readStr(j["payloadOn"], t.payloadOn, 32);
     readStr(j["payloadOff"], t.payloadOff, 32);
     readStr(j["payload"], t.payload, 128);
@@ -95,35 +100,43 @@ void tileFromJson(JsonVariantConst j, TileConfig& t) {
     readNum(j["max"], t.max, -10000.0f, 10000.0f);
     readNum(j["step"], t.step, 0.01f, 1000.0f);
     readNum<uint8_t>(j["decimals"], t.decimals, 0, 3);
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (j["valueSize"] == kValueSizeNames[i]) {
+            t.valueSize = static_cast<ValueSize>(i);
+        }
+    }
     readNum<uint8_t>(j["page"], t.page, 0, kMaxPages - 1);
     if (t.max <= t.min) {
         t.max = t.min + 1;
     }
 }
 
-void tileToJson(const TileConfig& t, JsonObject o) {
+void tileToJson(const TileConfig& t, JsonObject o, bool allKeys) {
     o["type"] = tileTypeName(t.type);
     if (t.type == TileType::Empty) {
         return;
     }
-    putStr(o, "title", t.title);
-    putStr(o, "icon", t.icon);
-    putStr(o, "color", t.color);
+    putStr(o, "title", t.title, allKeys);
+    putStr(o, "icon", t.icon, allKeys);
+    putStr(o, "color", t.color, allKeys);
     o["confirm"] = t.confirm;
-    putStr(o, "stateTopic", t.stateTopic);
-    putStr(o, "commandTopic", t.commandTopic);
-    putStr(o, "valueTopic", t.valueTopic);
-    putStr(o, "valueCommandTopic", t.valueCommandTopic);
+    putStr(o, "stateTopic", t.stateTopic, allKeys);
+    putStr(o, "commandTopic", t.commandTopic, allKeys);
+    putStr(o, "valueTopic", t.valueTopic, allKeys);
+    putStr(o, "valueCommandTopic", t.valueCommandTopic, allKeys);
+    putStr(o, "modeTopic", t.modeTopic, allKeys);
+    putStr(o, "modeCommandTopic", t.modeCommandTopic, allKeys);
     o["payloadOn"] = t.payloadOn;
     o["payloadOff"] = t.payloadOff;
-    putStr(o, "payload", t.payload);
-    putStr(o, "labelOn", t.labelOn);
-    putStr(o, "labelOff", t.labelOff);
-    putStr(o, "unit", t.unit);
+    putStr(o, "payload", t.payload, allKeys);
+    putStr(o, "labelOn", t.labelOn, allKeys);
+    putStr(o, "labelOff", t.labelOff, allKeys);
+    putStr(o, "unit", t.unit, allKeys);
     o["min"] = t.min;
     o["max"] = t.max;
     o["step"] = t.step;
     o["decimals"] = t.decimals;
+    o["valueSize"] = kValueSizeNames[static_cast<uint8_t>(t.valueSize)];
     o["page"] = t.page;
 }
 
@@ -136,7 +149,7 @@ bool loadFile(const char* path, Config& c) {
     DeserializationError err = deserializeJson(doc, f);
     f.close();
     if (err) {
-        log_w("Config %s invalid: %s", path, err.c_str());
+        logWarning("Config %s invalid: %s", path, err.c_str());
         return false;
     }
     configFromJson(doc.as<JsonVariantConst>(), c);
@@ -265,7 +278,7 @@ void configFromJson(JsonVariantConst j, Config& c) {
     }
 }
 
-void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets) {
+void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets, bool allKeys) {
     JsonObject w = doc["wifi"].to<JsonObject>();
     w["ssid"] = c.wifi.ssid;
     putSecret(w, "password", c.wifi.password, maskSecrets);
@@ -333,7 +346,7 @@ void configToJson(const Config& c, JsonDocument& doc, bool maskSecrets) {
         po["name"] = p.name;
         JsonArray tiles = po["tiles"].to<JsonArray>();
         for (const TileConfig& tile : p.tiles) {
-            tileToJson(tile, tiles.add<JsonObject>());
+            tileToJson(tile, tiles.add<JsonObject>(), allKeys);
         }
     }
 }
@@ -356,7 +369,7 @@ String deviceId() {
 
 void configBegin() {
     if (!LittleFS.begin(true)) {
-        log_e("LittleFS mount failed");
+        logError("LittleFS mount failed");
     }
     config = defaultConfig();
     if (loadFile(kPath, config)) {
@@ -364,7 +377,7 @@ void configBegin() {
     }
     config = defaultConfig();
     if (loadFile(kBackupPath, config)) {
-        log_w("Config restored from backup");
+        logWarning("Config restored from backup");
     }
 }
 

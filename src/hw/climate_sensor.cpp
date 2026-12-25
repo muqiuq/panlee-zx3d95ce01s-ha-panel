@@ -1,5 +1,6 @@
 #include "climate_sensor.h"
 
+#include "app/log.h"
 #include "display.h"
 
 namespace hw {
@@ -57,7 +58,7 @@ void logBusScan() {
             found += String(" 0x") + String(a, HEX);
         }
     }
-    Serial.printf("SHT20 not found; I2C%d devices:%s\n", kPort, found.isEmpty() ? " none" : found.c_str());
+    app::logWarning("SHT20 not found; I2C%d devices:%s", kPort, found.isEmpty() ? " none" : found.c_str());
 }
 
 }  // namespace

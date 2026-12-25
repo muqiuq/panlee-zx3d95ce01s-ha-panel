@@ -16,6 +16,7 @@
 #include "app/app.h"
 #include "app/commands.h"
 #include "app/config.h"
+#include "app/log.h"
 #include "version.h"
 
 namespace net {
@@ -204,7 +205,7 @@ void startUplink(pnmt::Type type, const uint8_t* payload = nullptr, size_t paylo
             break;
     }
     if (len == 0) {
-        log_e("PNMT: cannot build uplink");
+        app::logError("PNMT: cannot build uplink");
         return;
     }
     ex.len = len;
@@ -254,7 +255,7 @@ void handleCommand(const pnmt::Downlink& d) {
             if (!prev && !readOnly) {
                 entry = rtcStore(d.cmdId, pnmt::kStatusFailed, "failed: restarted while running", false);
             }
-            const app::CommandResult r = app::runCommand(path, arg);
+            const app::CommandResult r = app::runCommand(path, arg, "pnmt");
             status = r.status;
             result = app::utf8Truncate(r.result, kMaxResult);
             restart = r.restart;

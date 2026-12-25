@@ -83,10 +83,20 @@ bool parseNumber(const String& s, float& out) {
     return true;
 }
 
-void setAutoFontText(lv_obj_t* label, const String& text) {
-    const size_t len = text.length();
-    const lv_font_t* font = len <= 6 ? &lv_font_montserrat_48 : len <= 11 ? &lv_font_montserrat_28 : &lv_font_montserrat_20;
-    lv_obj_set_style_text_font(label, font, 0);
+// Uses the configured font, or the next smaller one in which the text fits on one line.
+void setValueText(lv_obj_t* label, const String& text, app::ValueSize largest) {
+    const lv_font_t* const fonts[] = {&lv_font_montserrat_48, &lv_font_montserrat_28, &lv_font_montserrat_20};
+    const int32_t width = lv_obj_get_style_width(label, LV_PART_MAIN);
+    const int32_t letterSpace = lv_obj_get_style_text_letter_space(label, LV_PART_MAIN);
+    size_t i = static_cast<size_t>(largest);
+    for (; i < 2; ++i) {
+        lv_point_t size;
+        lv_text_get_size(&size, text.c_str(), fonts[i], letterSpace, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (size.x <= width) {
+            break;
+        }
+    }
+    lv_obj_set_style_text_font(label, fonts[i], 0);
     lv_label_set_text(label, text.c_str());
 }
 
@@ -152,6 +162,13 @@ void Tile::build(lv_obj_t* parent, int x, int y, int w, int h) {
     lv_obj_set_width(title_, inner);
     lv_label_set_long_mode(title_, LV_LABEL_LONG_DOT);
     lv_label_set_text(title_, cfg_.title.c_str());
+    // Long titles take two lines, the rest is cut with dots; sub_ stays above them.
+    const int32_t lineSpace = lv_obj_get_style_text_line_space(title_, LV_PART_MAIN);
+    const int32_t lineHeight = lv_font_get_line_height(&lv_font_montserrat_20);
+    lv_point_t size;
+    lv_text_get_size(&size, cfg_.title.c_str(), &lv_font_montserrat_20, 0, lineSpace, inner, LV_TEXT_FLAG_NONE);
+    const int32_t titleH = size.y > lineHeight ? 2 * lineHeight + lineSpace : lineHeight;
+    lv_obj_set_height(title_, titleH);
     lv_obj_align(title_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     value_ = makeLabel(obj_, &lv_font_montserrat_48, th.text);
@@ -162,7 +179,7 @@ void Tile::build(lv_obj_t* parent, int x, int y, int w, int h) {
     sub_ = makeLabel(obj_, &lv_font_montserrat_20, th.textSecondary);
     lv_obj_set_width(sub_, inner);
     lv_label_set_long_mode(sub_, LV_LABEL_LONG_DOT);
-    lv_obj_align(sub_, LV_ALIGN_BOTTOM_LEFT, 0, -28);
+    lv_obj_align(sub_, LV_ALIGN_BOTTOM_LEFT, 0, -titleH - 6);
 
     renderFace();
 }
@@ -199,6 +216,16 @@ String Tile::fmt(float v) const {
     return isnan(v) ? String("--") : String(v, static_cast<unsigned int>(cfg_.decimals));
 }
 
+// Thermostat: puts the mode in front unless it is heating, which is the normal case.
+String Tile::withMode(const String& text) const {
+    if (state_.isEmpty() || state_.equalsIgnoreCase("heat")) {
+        return text;
+    }
+    String mode = state_;
+    mode[0] = static_cast<char>(toupper(mode[0]));
+    return mode + " \u2022 " + text;
+}
+
 void Tile::renderFace() {
     if (!obj_) {
         return;
@@ -217,8 +244,8 @@ void Tile::renderFace() {
     switch (cfg_.type) {
         case TileType::Thermostat:
             value = fmt(num2_) + "°";
-            sub = "Target " + fmt(num_) + "°";
-            active = !isnan(num_) && !isnan(num2_) && num_ > num2_;
+            sub = state_.equalsIgnoreCase("off") ? withMode(fmt(num_) + "°") : withMode("Target " + fmt(num_) + "°");
+            active = !state_.equalsIgnoreCase("off") && !isnan(num_) && !isnan(num2_) && num_ > num2_;
             break;
         case TileType::Switch:
         case TileType::BinarySensor:
@@ -294,7 +321,7 @@ void Tile::renderFace() {
             lv_obj_set_style_text_font(value_, &lv_font_montserrat_20, 0);
             lv_label_set_text(value_, value.c_str());
         } else {
-            setAutoFontText(value_, value);
+            setValueText(value_, value, cfg_.valueSize);
         }
         lv_obj_set_style_text_color(value_, cfg_.type == TileType::Lock && active ? th.warning : th.text, 0);
     }
@@ -349,6 +376,10 @@ void Tile::onMessage(const String& topic, const String& payload) {
                 break;
         }
     }
+    if (cfg_.type == TileType::Thermostat && !cfg_.modeTopic.isEmpty() && topic == cfg_.modeTopic) {
+        matched = true;
+        state_ = v;
+    }
     if (!matched) {
         return;
     }
@@ -377,6 +408,9 @@ void Tile::collectTopics(std::vector<String>& out) const {
     }
     if (!cfg_.valueTopic.isEmpty()) {
         out.push_back(cfg_.valueTopic);
+    }
+    if (cfg_.type == TileType::Thermostat && !cfg_.modeTopic.isEmpty()) {
+        out.push_back(cfg_.modeTopic);
     }
 }
 
@@ -472,7 +506,7 @@ void Tile::renderDetail() {
     switch (cfg_.type) {
         case TileType::Thermostat:
             value = fmt(target_) + "°";
-            sub = "Current " + fmt(num2_) + "°";
+            sub = withMode("Current " + fmt(num2_) + "°");
             break;
         case TileType::Sensor: {
             value = !isnan(num_) ? fmt(num_) : (text_.isEmpty() ? String("--") : text_);
@@ -509,6 +543,15 @@ void Tile::renderDetail() {
     lv_label_set_text(dValue_, value.c_str());
     lv_label_set_text(dSub_, sub.c_str());
 
+    if (dHeat_ && dOff_) {
+        // The mode HA reports is highlighted.
+        auto paint = [](lv_obj_t* btn, lv_color_t color) {
+            lv_obj_set_style_bg_color(btn, color, 0);
+            lv_obj_set_style_text_color(btn, lv_color_brightness(color) > 140 ? lv_color_black() : lv_color_white(), 0);
+        };
+        paint(dHeat_, state_.equalsIgnoreCase("heat") ? accent() : theme().tileBg);
+        paint(dOff_, state_.equalsIgnoreCase("off") ? theme().off : theme().tileBg);
+    }
     if (dSwitch_ && !lv_obj_has_state(dSwitch_, LV_STATE_PRESSED)) {
         if (isOn()) {
             lv_obj_add_state(dSwitch_, LV_STATE_CHECKED);
@@ -565,22 +608,36 @@ void Tile::addCommandButton(lv_obj_t* row, const char* label, const char* payloa
 
 void Tile::addThermostatButtons(lv_obj_t* parent) {
     lv_obj_t* row = addButtonRow(parent);
-    for (int dir : {-1, 1}) {
+    for (int dir : {-1, 0, 1}) {
         lv_obj_t* btn = lv_button_create(row);
-        lv_obj_set_size(btn, 140, 80);
-        lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<intptr_t>(dir)));
-        lv_obj_add_event_cb(btn, stepCb, LV_EVENT_CLICKED, this);
+        lv_obj_set_size(btn, 130, 80);
         lv_obj_t* l = lv_label_create(btn);
-        lv_label_set_text(l, dir < 0 ? LV_SYMBOL_MINUS : LV_SYMBOL_PLUS);
+        lv_label_set_text(l, dir < 0 ? LV_SYMBOL_MINUS : dir > 0 ? LV_SYMBOL_PLUS : "Set");
         lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
         lv_obj_center(l);
+        if (dir == 0) {
+            lv_obj_add_event_cb(btn, applyTargetCb, LV_EVENT_CLICKED, this);
+            continue;
+        }
+        lv_obj_set_user_data(btn, reinterpret_cast<void*>(static_cast<intptr_t>(dir)));
+        lv_obj_add_event_cb(btn, stepCb, LV_EVENT_CLICKED, this);
     }
-    lv_obj_t* apply = lv_button_create(parent);
-    lv_obj_set_size(apply, 300, 64);
-    lv_obj_add_event_cb(apply, applyTargetCb, LV_EVENT_CLICKED, this);
-    lv_obj_t* l = lv_label_create(apply);
-    lv_label_set_text(l, LV_SYMBOL_OK "  Set");
+    if (!cfg_.modeCommandTopic.isEmpty()) {
+        lv_obj_t* modes = addButtonRow(parent);
+        dHeat_ = addModeButton(modes, "Heat");
+        dOff_ = addModeButton(modes, LV_SYMBOL_POWER "  Off");
+    }
+}
+
+lv_obj_t* Tile::addModeButton(lv_obj_t* row, const char* label) {
+    lv_obj_t* btn = lv_button_create(row);
+    lv_obj_set_size(btn, 205, 80);
+    lv_obj_add_event_cb(btn, modeCb, LV_EVENT_CLICKED, this);
+    lv_obj_t* l = lv_label_create(btn);
+    lv_label_set_text(l, label);
+    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
     lv_obj_center(l);
+    return btn;
 }
 
 void Tile::clickedCb(lv_event_t* e) {
@@ -593,6 +650,8 @@ void Tile::detailClosedCb(void* owner) {
     t->dSlider_ = nullptr;
     t->dValue_ = nullptr;
     t->dSub_ = nullptr;
+    t->dHeat_ = nullptr;
+    t->dOff_ = nullptr;
 }
 
 void Tile::switchCb(lv_event_t* e) {
@@ -630,6 +689,12 @@ void Tile::stepCb(lv_event_t* e) {
     }
     t->target_ = constrain(t->target_ + dir * t->cfg_.step, t->cfg_.min, t->cfg_.max);
     t->renderDetail();
+}
+
+void Tile::modeCb(lv_event_t* e) {
+    auto* t = static_cast<Tile*>(lv_event_get_user_data(e));
+    const bool heat = lv_event_get_current_target_obj(e) == t->dHeat_;
+    t->send(t->cfg_.modeCommandTopic, heat ? "heat" : "off", "Turn " + t->cfg_.title + (heat ? " on?" : " off?"));
 }
 
 void Tile::applyTargetCb(lv_event_t* e) {

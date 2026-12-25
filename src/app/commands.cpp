@@ -5,6 +5,7 @@
 
 #include "config.h"
 #include "hw/climate_sensor.h"
+#include "log.h"
 #include "net/mqtt_service.h"
 #include "power.h"
 #include "app.h"
@@ -78,7 +79,9 @@ void splitCommand(const String& text, String& path, String& arg) {
     path.trim();
 }
 
-CommandResult runCommand(const String& path, const String& arg) {
+namespace {
+
+CommandResult dispatch(const String& path, const String& arg) {
     if (path == "cmd/wake") {
         powerWake();
         requestTelemetry();
@@ -165,6 +168,38 @@ CommandResult runCommand(const String& path, const String& arg) {
         return r;
     }
     return fail(1, "unknown command " + utf8Truncate(path, 64));
+}
+
+}  // namespace
+
+const char* const kCommandPaths[kCommandPathCount] = {
+    "cmd/wake",  "cmd/sleep",  "cmd/brightness", "cmd/page", "cmd/message", "cmd/reboot",
+    "get/state", "get/sensor", "get/message",    "get/info", "ping",
+};
+
+bool isCommandPath(const String& path) {
+    for (const char* p : kCommandPaths) {
+        if (path == p) {
+            return true;
+        }
+    }
+    return false;
+}
+
+CommandResult runCommand(const String& path, const String& arg, const char* source) {
+    if (source && !isCommandPath(path)) {
+        logWarning("[%s] unknown command", source);  // without its text: it could be a mistyped password
+        source = nullptr;
+    }
+    if (source) {
+        const bool withArg = path.startsWith("cmd/") && !arg.isEmpty();
+        logInfo("[%s] %s%s%s", source, path.c_str(), withArg ? " " : "", withArg ? arg.c_str() : "");
+    }
+    const CommandResult r = dispatch(path, arg);
+    if (source && r.status != 0) {
+        logWarning("[%s] rejected: %s", source, r.result.c_str());
+    }
+    return r;
 }
 
 }  // namespace app

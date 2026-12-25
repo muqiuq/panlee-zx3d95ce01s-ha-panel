@@ -1,0 +1,10 @@
+{
+  "name": "topics",
+  "version": "1.0.0",
+  "description": "MQTT topic filters and a size-limited collection of messages as JSON (platform-independent)",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "bblanchon/ArduinoJson": "^7.2.0"
+  }
+}

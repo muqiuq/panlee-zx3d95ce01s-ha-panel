@@ -1,6 +1,7 @@
 .pio/
 dist/
 include/secrets.h
+platformio.local.ini
 # Raw PNMT admin exports contain the node key; docs/PNMT-UDP.md is the redacted reference.
 docs/pnmt-udp-*.md
 src/web/index_html.h

@@ -7,7 +7,7 @@ PlatformIO CLI is not on `PATH`; use the full path:
 ```sh
 ~/.platformio/penv/bin/pio run -e smartpanlee                       # build
 ~/.platformio/penv/bin/pio run -e smartpanlee -t upload -t monitor  # flash + serial monitor
-~/.platformio/penv/bin/pio test -e native                           # PNMT codec unit tests (host)
+~/.platformio/penv/bin/pio test -e native                           # unit tests: PNMT codec, console, topics (host)
 ```
 
 After the first USB flash, updates can be installed via the web interface (System → Firmware update) using `.pio/build/smartpanlee/firmware.bin`, or in one step from the command line:
@@ -18,6 +18,21 @@ tools/ota.sh ha-panel-a1b2c3.local                    # build + upload + wait fo
 PANEL_PASSWORD=secret tools/ota.sh 192.168.1.50       # with web interface password
 tools/ota.sh --no-build 192.168.1.50                  # upload the last build only
 ```
+
+### Update over WiFi from VS Code
+
+The environment `ota` uploads over WiFi. The panel must already run this firmware, so the first flash needs the cable.
+
+1. Create `platformio.local.ini` (git-ignored) next to `platformio.ini`:
+
+   ```ini
+   [ota]
+   host = 192.168.1.50
+   password =
+   ```
+
+2. In the PlatformIO sidebar choose **Project Tasks → ota → General → Upload** (reload the project tasks if `ota` is missing),
+   or run `~/.platformio/penv/bin/pio run -e ota -t upload`.
 
 ### Flashing via USB-UART
 
@@ -41,14 +56,37 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | JSON / config | ArduinoJson `^7.2`, LittleFS `/config.json` with `/config.bak.json` backup |
 | Web | Arduino `WebServer`, single-page UI gzipped into the firmware by `tools/embed_web.py` |
 
+## Command Line
+
+`src/app/cli.cpp` runs the commands for the serial console (UART0, 115200 baud) and `POST /api/cli`; type `help` for the list.
+
+- **Serial keys:** arrows, Home/End, Ctrl-A/E/K/U/W/L, Tab (completion), Ctrl-P/N (history). Ctrl-C cancels the line, but `pio device monitor` uses it to quit.
+- The terminal must understand VT100 codes. `pio device monitor` does with the filter set in `platformio.ini`; its `default` filter would show them as text.
+- `set` checks the value by reading the resulting configuration back, so everything `configFromJson()` would clamp, cut or ignore is an error. `config import` follows the rules of the web import and prints a note instead.
+- Pasting several lines works up to about 4 KB (receive buffer); use `config import` for more.
+- A changed configuration is applied at the end of `cliLoop()`, after a web request has been answered.
+- **Log:** use `logInfo()` / `logWarning()` / `logError()` (`src/app/log.*`) instead of `Serial.print`, which would garble the input line. Lines are kept in a 64-line ring buffer (`log`).
+- **Passwords** are shown in command output, but must not get into the log: `console::redactCommand()` replaces them, together with anything that could be a mistyped password.
+- **New command:** add a function and an entry in `kCommands`. If its arguments can contain a secret, extend `redactCommand()` and its test.
+
 ## Threading Model
 
-- **Main loop (core 1):** WiFi state machine, web server, MQTT message dispatch, PNMT state machine (non-blocking UDP), power management, LVGL.
+- **Main loop (core 1):** WiFi state machine, web server, command line, MQTT message dispatch, PNMT state machine (non-blocking UDP), power management, LVGL.
   All LVGL calls and config changes happen here.
 - **MQTT task (core 0):** connect/reconnect, subscribe, publish. Communicates only via mutex-protected queues (`src/net/mqtt_service.cpp`).
 - Config changes from the web interface call `app::applyConfig()`, which rebuilds the UI (`ui::rebuild`) and reconfigures MQTT/WiFi/time as needed.
 - **Watchdogs:** the main loop and the MQTT task are registered with the ESP task watchdog (30 s, panic → reboot, reset reason "task watchdog").
   If WiFi is configured and stays disconnected longer than `wifi.rebootAfterMinutes` (default 5), the panel reboots — disable via `wifi.rebootOnLoss`; suspended while a client is on the setup AP.
+
+## Home Assistant Entity Search
+
+**Pages & Tiles → Find Home Assistant entities** reads what `mqtt_statestream` has published and fills tiles from it. The tiles and the stored configuration are the same as when entered by hand.
+
+- **Firmware:** only a general search for retained messages (`mqttSearchStart()`), without knowledge of Home Assistant.
+  It subscribes to the given filters in the MQTT task, collects up to 128 KB and unsubscribes after 1.5 s without an answer, at the latest after 10 s.
+  Tile messages keep running meanwhile; the answers are not passed to the tiles.
+- **Web interface:** the table `ENTITIES` in `web/index.html` lists per HA domain which attributes to read and which tile settings follow from them.
+- **New domain** (e.g. `light`): add an entry there, and an automation in Home Assistant for its command topics. The firmware needs no change.
 
 ## Source Layout
 
@@ -58,6 +96,8 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | `src/version.h` | Firmware version |
 | `src/app/app.*` | Orchestration: setup, loop, telemetry, HA discovery, mDNS, deferred restart, restart/BOOT reason |
 | `src/app/commands.*` | Command dispatcher for MQTT (`<base>/cmd/*`) and PNMT (`<path> <argument>`) |
+| `src/app/cli.*` | Command line: serial console and web console |
+| `src/app/log.*` | Log ring buffer and serial log output |
 | `src/app/config.*` | Config model, JSON (de)serialization with secret masking and clamping, LittleFS storage |
 | `src/app/power.*` | Dim / sleep / wake based on LVGL inactivity |
 | `src/hw/display.*` | LovyanGFX device: panel, RGB bus, backlight, touch |
@@ -66,7 +106,9 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | `src/net/mqtt_service.*` | MQTT client task and queues |
 | `src/net/pnmt_client.*` | PNMT-UDP node (BOOT, HEARTBEAT, COMMAND → CMD_RESULT), see [PNMT.md](PNMT.md) |
 | `lib/pnmt/` | PNMT-UDP v1 codec (platform-independent, HMAC injected) |
-| `test/test_pnmt/` | Codec tests (native) |
+| `lib/console/` | Line editor, tokenizer, log redaction, menu, config paths (platform-independent) |
+| `lib/topics/` | MQTT topic filters, size-limited collection of messages as JSON (platform-independent) |
+| `test/test_pnmt/`, `test/test_console/`, `test/test_topics/` | Codec, console and topic tests (native) |
 | `src/net/web_portal.*` | REST API, OTA, background upload, captive-portal DNS |
 | `src/ui/lvgl_port.*` | LVGL init, tick, flush and touch read (swallows the wake-up touch) |
 | `src/ui/ui.*` | Builds/rebuilds all pages from config, dispatches MQTT messages to tiles |
@@ -87,7 +129,10 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 |---|---|---|
 | GET | `/api/status` | Device, WiFi, MQTT, PNMT, display and last message |
 | GET / PUT | `/api/config` | Read (secrets masked) / write and apply the configuration |
+| POST | `/api/cli` | Run one command line (text body), answers with its output as text; **shows passwords** |
 | GET | `/api/wifi/scan` | Scan for networks |
+| POST | `/api/mqtt/search` | Start a search for retained messages; body: JSON array of up to 16 topic filters |
+| GET | `/api/mqtt/search` | `{"running":true}` or `{"messages":[["<topic>","<payload>"],…],"truncated":false}` |
 | POST | `/api/message` | Show a pop-up (same JSON as MQTT `cmd/message`) |
 | POST | `/api/panel?action=wake\|sleep\|page&page=n` | Control the panel |
 | POST | `/api/pnmt?action=heartbeat\|reset-counter` | Send a heartbeat now / start the frame counter at 1 again |

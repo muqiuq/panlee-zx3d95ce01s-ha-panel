@@ -24,6 +24,8 @@ void scheduleRestart(uint32_t delayMs, RestartReason reason);
 void restartNow(RestartReason reason);
 // PNMT BOOT REASON of the current boot (pnmt::BootReason values).
 uint8_t bootReasonCode();
+// Why the chip restarted, as text ("power on", "task watchdog", ...).
+const char* resetReasonName();
 // Publishes telemetry on the next loop pass (after a command changed brightness or display state).
 void requestTelemetry();
 

@@ -4,14 +4,15 @@
 # Usage: tools/ota.sh                         build only -> dist/ha-panel-<version>.bin
 #        tools/ota.sh [--no-build] <host>     build (unless --no-build), copy to dist/ and upload
 #   PANEL_PASSWORD=...  web interface password (user "admin"), if one is set
+#   ENV_NAME=...        PlatformIO environment whose build is used (default smartpanlee)
 #   PIO=...             path to the PlatformIO CLI (auto-detected)
 set -euo pipefail
 
-ENV_NAME="smartpanlee"
+ENV_NAME="${ENV_NAME:-smartpanlee}"
 BUILD=1
 
 if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
 fi
 
@@ -21,6 +22,11 @@ if [[ "${1:-}" == "--no-build" ]]; then
 fi
 
 HOST="${1:-}"
+
+if [[ $BUILD -eq 0 && -z "$HOST" ]]; then
+    echo "No panel address: set \"host\" in the [ota] section of platformio.local.ini, or pass it as argument." >&2
+    exit 1
+fi
 
 cd "$(dirname "$0")/.."
 

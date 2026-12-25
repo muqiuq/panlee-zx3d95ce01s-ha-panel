@@ -7,9 +7,11 @@
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 
+#include "cli.h"
 #include "commands.h"
 #include "hw/climate_sensor.h"
 #include "hw/display.h"
+#include "log.h"
 #include "net/mqtt_service.h"
 #include "net/pnmt_client.h"
 #include "net/web_portal.h"
@@ -241,10 +243,7 @@ void processMqtt() {
     for (int i = 0; i < 16 && net::mqttPoll(msg); ++i) {
         if (msg.topic.startsWith(cmdPrefix)) {
             const String path = msg.topic.substring(config.mqtt.baseTopic.length() + 1);
-            const CommandResult r = runCommand(path, msg.payload);
-            if (r.status != 0) {
-                log_w("MQTT %s rejected: %s", path.c_str(), r.result.c_str());
-            }
+            const CommandResult r = runCommand(path, msg.payload, "mqtt");
             if (r.restart) {
                 scheduleRestart(500, RestartReason::Command);
             }
@@ -256,6 +255,7 @@ void processMqtt() {
     const uint32_t connections = net::mqttConnectionCount();
     if (connections != seenConnections) {
         seenConnections = connections;
+        logInfo("MQTT connected to %s", config.mqtt.host.c_str());
         publishDiscovery();
         publishTelemetry();
         lastTelemetryMs = millis();
@@ -287,7 +287,7 @@ void maintainWifiWatchdog() {
         return;
     }
     if (millis() - lastWifiOkMs > w.rebootAfterMinutes * 60000UL) {
-        Serial.printf("WiFi lost for %u min, rebooting\n", w.rebootAfterMinutes);
+        logError("WiFi lost for %u min, rebooting", w.rebootAfterMinutes);
         restartNow(RestartReason::Software);
     }
 }
@@ -302,13 +302,30 @@ uint8_t bootReasonCode() {
     return bootReason;
 }
 
+const char* resetReasonName() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return "power on";
+        case ESP_RST_EXT: return "external";
+        case ESP_RST_SW: return "software";
+        case ESP_RST_PANIC: return "panic";
+        case ESP_RST_INT_WDT: return "interrupt watchdog";
+        case ESP_RST_TASK_WDT: return "task watchdog";
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_BROWNOUT: return "brownout";
+        default: return "unknown";
+    }
+}
+
 void requestTelemetry() {
     telemetryRequested = true;
 }
 
 void setup() {
     bootReason = computeBootReason();
+    Serial.setRxBufferSize(4096);  // long lines pasted while the UI is drawing
+    Serial.setTxBufferSize(2048);
     Serial.begin(115200);
+    logInfo("HA Panel " FIRMWARE_VERSION ", last reset: %s", resetReasonName());
 
     // Reboot if the main loop hangs for 30 s.
     esp_task_wdt_init(kWatchdogSeconds, true);
@@ -320,9 +337,9 @@ void setup() {
 
     const bool displayOk = hw::displayBegin();
     if (!displayOk) {
-        Serial.println("Display init failed");
+        logError("Display init failed");
     } else if (!ui::lvglBegin()) {
-        Serial.println("LVGL init failed");
+        logError("LVGL init failed");
     } else {
         ui::backgroundLoad();
         ui::build();
@@ -338,13 +355,15 @@ void setup() {
     net::webBegin();
     net::pnmtBegin();
 
-    Serial.printf("Ready. Heap %u, PSRAM %u\n", ESP.getFreeHeap(), ESP.getFreePsram());
+    logInfo("Ready. Heap %u, PSRAM %u", ESP.getFreeHeap(), ESP.getFreePsram());
+    cliBegin();
 }
 
 void loop() {
     esp_task_wdt_reset();
     net::wifiLoop();
     net::webLoop();
+    cliLoop();
     maintainMdns();
     maintainWifiWatchdog();
     hw::climateLoop();
@@ -388,6 +407,7 @@ void scheduleRestart(uint32_t delayMs, RestartReason reason) {
 
 void restartNow(RestartReason reason) {
     restartMarker = kRestartMagic | static_cast<uint8_t>(reason);
+    Serial.flush();
     delay(50);
     ESP.restart();
 }

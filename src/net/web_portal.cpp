@@ -6,9 +6,10 @@
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
-#include <esp_system.h>
+#include <topics.h>
 
 #include "app/app.h"
+#include "app/cli.h"
 #include "app/config.h"
 #include "app/power.h"
 #include "hw/climate_sensor.h"
@@ -27,6 +28,7 @@ namespace net {
 namespace {
 
 constexpr const char* kBackgroundTmp = "/bg.tmp";
+constexpr size_t kMaxSearchFilters = 16;
 
 WebServer server(80);
 DNSServer dns;
@@ -82,20 +84,6 @@ void handleNotFound() {
     sendError(404, "not found");
 }
 
-const char* resetReason() {
-    switch (esp_reset_reason()) {
-        case ESP_RST_POWERON: return "power on";
-        case ESP_RST_EXT: return "external";
-        case ESP_RST_SW: return "software";
-        case ESP_RST_PANIC: return "panic";
-        case ESP_RST_INT_WDT: return "interrupt watchdog";
-        case ESP_RST_TASK_WDT: return "task watchdog";
-        case ESP_RST_WDT: return "watchdog";
-        case ESP_RST_BROWNOUT: return "brownout";
-        default: return "unknown";
-    }
-}
-
 void handleStatus() {
     if (!authorized()) {
         return;
@@ -120,7 +108,7 @@ void handleStatus() {
     dev["chipRevision"] = ESP.getChipRevision();
     dev["cores"] = ESP.getChipCores();
     dev["cpuMhz"] = ESP.getCpuFreqMHz();
-    dev["resetReason"] = resetReason();
+    dev["resetReason"] = app::resetReasonName();
     dev["watchdogSeconds"] = app::kWatchdogSeconds;
     time_t now = time(nullptr);
     if (now > 1600000000) {
@@ -204,9 +192,9 @@ void handleStatus() {
     }
 
     JsonObject a = doc["author"].to<JsonObject>();
-    a["name"] = "Philipp Albrecht";
-    a["email"] = "philipp@uisa.ch";
-    a["web"] = "www.uisa.ch";
+    a["name"] = AUTHOR_NAME;
+    a["email"] = AUTHOR_EMAIL;
+    a["web"] = AUTHOR_WEB;
     sendJson(200, doc);
 }
 
@@ -306,6 +294,16 @@ void handleMessage() {
     sendOk();
 }
 
+// Body: one command line, answer: its output as text. Shows passwords like the serial console.
+void handleCli() {
+    if (!authorized()) {
+        return;
+    }
+    const String output = app::cliRun(server.arg("plain"));
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/plain; charset=utf-8", output);
+}
+
 void handlePnmt() {
     if (!authorized()) {
         return;
@@ -320,6 +318,60 @@ void handlePnmt() {
         return;
     }
     sendOk();
+}
+
+// Body: JSON array of topic filters. The search runs in the background; GET returns what it found.
+void handleSearchStart() {
+    if (!authorized()) {
+        return;
+    }
+    JsonDocument doc;
+    deserializeJson(doc, server.arg("plain"));
+    std::vector<std::string> filters;
+    for (JsonVariantConst v : doc.as<JsonArrayConst>()) {
+        filters.push_back(v.as<std::string>());
+        if (!topics::validFilter(filters.back())) {
+            sendError(400, "invalid topic filter");
+            return;
+        }
+    }
+    if (filters.empty() || filters.size() > kMaxSearchFilters) {
+        sendError(400, "expected a JSON array of 1 to " + String(kMaxSearchFilters) + " topic filters");
+        return;
+    }
+    if (!mqttConnected()) {
+        sendError(503, "MQTT is not connected");
+        return;
+    }
+    if (!mqttSearchStart(filters)) {
+        sendError(409, "a search is already running");
+        return;
+    }
+    sendOk();
+}
+
+void handleSearchResult() {
+    if (!authorized()) {
+        return;
+    }
+    switch (mqttSearchState()) {
+        case MqttSearchState::Running:
+            server.sendHeader("Cache-Control", "no-store");
+            server.send(200, "application/json", "{\"running\":true}");
+            break;
+        case MqttSearchState::Done: {
+            const std::string& result = mqttSearchResult();
+            server.sendHeader("Cache-Control", "no-store");
+            server.send_P(200, "application/json", result.data(), result.size());
+            break;
+        }
+        case MqttSearchState::Failed:
+            sendError(503, "MQTT connection lost during the search");
+            break;
+        case MqttSearchState::Idle:
+            sendError(404, "no search");
+            break;
+    }
 }
 
 void handleGetBackground() {
@@ -469,7 +521,10 @@ void webBegin() {
     server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
     server.on("/api/panel", HTTP_POST, handlePanelAction);
     server.on("/api/message", HTTP_POST, handleMessage);
+    server.on("/api/cli", HTTP_POST, handleCli);
     server.on("/api/pnmt", HTTP_POST, handlePnmt);
+    server.on("/api/mqtt/search", HTTP_POST, handleSearchStart);
+    server.on("/api/mqtt/search", HTTP_GET, handleSearchResult);
     server.on("/api/background", HTTP_GET, handleGetBackground);
     server.on("/api/background", HTTP_DELETE, handleDeleteBackground);
     server.on("/api/background", HTTP_POST, handleBackgroundDone, handleBackgroundUpload);

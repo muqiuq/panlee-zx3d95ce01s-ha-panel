@@ -169,7 +169,7 @@ All milestones are implemented in firmware (compiles); hardware verification is 
 
 - **Framework:** Arduino + LovyanGFX `Panel_GC9503` / `Bus_RGB` (pins and timing from openHASP's TR-4848 profile)
 - **Background:** any image format the browser can read; the browser crops/scales to 480×480 and uploads raw RGB565 (`/bg.bin`), loaded into PSRAM
-- **Thermostat:** tile tap opens a detail page with −/+ and a "Set" button
+- **Thermostat:** tile tap opens a detail page with −/+, a "Set" button and Heat / Off
 - **Pages:** up to 10 configurable pages with exactly 4 tiles each, plus the fixed system page
 - **Topics:** configured manually per tile; the panel itself is announced via HA MQTT discovery
 
@@ -177,7 +177,7 @@ All milestones are implemented in firmware (compiles); hardware verification is 
 
 The panel works with plain MQTT topics, so any HA setup that bridges entities to topics works. Recommended:
 
-- **State → panel:** enable [`mqtt_statestream`](https://www.home-assistant.io/integrations/mqtt_statestream/) for the used entities, e.g.
+- **State → panel:** enable [`mqtt_statestream`](https://www.home-assistant.io/integrations/mqtt_statestream/) with `publish_attributes: true` for the used entities, e.g.
   `homeassistant/climate/living_room/current_temperature`, `.../temperature`, `homeassistant/light/kitchen/state`, `.../brightness`.
   Quoted JSON strings from statestream are handled by the panel.
 - **Panel → HA:** one automation per command topic (trigger: MQTT topic, action: service call with `{{ trigger.payload }}`), e.g.
@@ -206,7 +206,7 @@ The panel works with plain MQTT topics, so any HA setup that bridges entities to
 | Lock | `LOCK`, `UNLOCK` |
 | Media player | `PLAY_PAUSE`, `NEXT`, `PREVIOUS`; volume command topic receives 0–100 |
 | Switch / light / fan | configured `payloadOn` / `payloadOff`; brightness/speed topic receives the slider value |
-| Thermostat | target temperature as number |
+| Thermostat | target temperature as number; mode command topic receives `heat`, `off` |
 | Scene / button | configured payload |
 
 ## 12. Build

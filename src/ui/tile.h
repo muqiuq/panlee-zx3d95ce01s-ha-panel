@@ -41,12 +41,15 @@ private:
     lv_obj_t* dSlider_ = nullptr;
     lv_obj_t* dValue_ = nullptr;
     lv_obj_t* dSub_ = nullptr;
+    lv_obj_t* dHeat_ = nullptr;
+    lv_obj_t* dOff_ = nullptr;
 
     bool isOn() const;
     bool isDetailOpen() const { return dValue_ != nullptr; }
     lv_color_t accent() const;
     String onOffLabel() const;
     String fmt(float v) const;
+    String withMode(const String& text) const;
 
     void build(lv_obj_t* parent, int x, int y, int w, int h);
     void renderFace();
@@ -60,6 +63,7 @@ private:
     lv_obj_t* addButtonRow(lv_obj_t* parent);
     void addCommandButton(lv_obj_t* row, const char* label, const char* payload);
     void addThermostatButtons(lv_obj_t* parent);
+    lv_obj_t* addModeButton(lv_obj_t* row, const char* label);
 
     static void clickedCb(lv_event_t* e);
     static void detailClosedCb(void* owner);
@@ -68,6 +72,7 @@ private:
     static void commandButtonCb(lv_event_t* e);
     static void stepCb(lv_event_t* e);
     static void applyTargetCb(lv_event_t* e);
+    static void modeCb(lv_event_t* e);
 };
 
 }  // namespace ui

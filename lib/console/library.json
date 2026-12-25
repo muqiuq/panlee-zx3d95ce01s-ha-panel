@@ -1,0 +1,10 @@
+{
+  "name": "console",
+  "version": "1.0.0",
+  "description": "Building blocks of the CLI: line editor, tokenizer, log redaction, menu, config paths (platform-independent)",
+  "frameworks": "*",
+  "platforms": "*",
+  "dependencies": {
+    "bblanchon/ArduinoJson": "^7.2.0"
+  }
+}

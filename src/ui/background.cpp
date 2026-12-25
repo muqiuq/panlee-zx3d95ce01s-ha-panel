@@ -3,6 +3,8 @@
 #include <LittleFS.h>
 #include <esp_heap_caps.h>
 
+#include "app/log.h"
+
 namespace ui {
 
 namespace {
@@ -28,7 +30,7 @@ void backgroundLoad() {
         return;
     }
     if (f.size() != kBackgroundBytes) {
-        log_w("Background has wrong size %u", static_cast<unsigned>(f.size()));
+        app::logWarning("Background has wrong size %u", static_cast<unsigned>(f.size()));
         f.close();
         return;
     }
