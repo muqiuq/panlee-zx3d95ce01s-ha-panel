@@ -26,9 +26,11 @@ constexpr const char* kMask = "********";
 const char* const kTypeNames[] = {
     "empty", "thermostat", "switch", "light", "cover", "sensor", "binary_sensor",
     "scene", "button", "media", "lock", "fan", "clock", "page_link", "panel_climate",
+    "symbol",
 };
 
 const char* const kValueSizeNames[] = {"large", "medium", "small"};
+const char* const kLookNames[] = {"normal", "symbol_title", "symbol"};
 
 String limited(JsonVariantConst v, const String& fallback, size_t maxLen) {
     if (!v.is<const char*>()) {
@@ -81,7 +83,7 @@ const char* suiteName(PnmtSuite s) {
 void tileFromJson(JsonVariantConst j, TileConfig& t) {
     t.type = tileTypeFromName(j["type"] | "empty");
     readStr(j["title"], t.title, 32);
-    readStr(j["icon"], t.icon, 16);
+    readStr(j["icon"], t.icon, 48);
     readStr(j["color"], t.color, 9);
     readBool(j["confirm"], t.confirm);
     readStr(j["stateTopic"], t.stateTopic, 128);
@@ -105,6 +107,14 @@ void tileFromJson(JsonVariantConst j, TileConfig& t) {
         if (j["valueSize"] == kValueSizeNames[i]) {
             t.valueSize = static_cast<ValueSize>(i);
         }
+    }
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (j["look"] == kLookNames[i]) {
+            t.look = static_cast<TileLook>(i);
+        }
+    }
+    if (t.type == TileType::Symbol && t.look == TileLook::Normal) {
+        t.look = TileLook::SymbolAndTitle;  // it has no value to show
     }
     readNum<uint8_t>(j["page"], t.page, 0, kMaxPages - 1);
     if (t.max <= t.min) {
@@ -138,6 +148,7 @@ void tileToJson(const TileConfig& t, JsonObject o, bool allKeys) {
     o["max"] = t.max;
     o["step"] = t.step;
     o["decimals"] = t.decimals;
+    o["look"] = kLookNames[static_cast<uint8_t>(t.look)];
     o["valueSize"] = kValueSizeNames[static_cast<uint8_t>(t.valueSize)];
     o["page"] = t.page;
 }

@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <esp_attr.h>
 #include <esp_system.h>
+#include <esp_heap_caps.h>
 #include <esp_task_wdt.h>
 
 #include "cli.h"
@@ -29,6 +30,8 @@ namespace app {
 namespace {
 
 constexpr uint32_t kTelemetryIntervalMs = 60000;
+constexpr size_t kInternalMaxBytes = 128;
+constexpr uint32_t kLowHeapBytes = 25000;
 constexpr uint32_t kRestartMagic = 0x52535400;  // "RST" + reason in the low byte
 
 // Survives software restarts: the reason of a restart this firmware asked for.
@@ -282,7 +285,7 @@ void maintainMdns() {
 void maintainWifiWatchdog() {
     const auto& w = config.wifi;
     // Someone using the setup AP must not be interrupted by a reboot.
-    if (!w.rebootOnLoss || w.ssid.isEmpty() || net::wifiState() == net::WifiState::Connected ||
+    if (!w.rebootOnLoss || w.ssid.isEmpty() || net::wifiReachable() ||
         WiFi.softAPgetStationNum() > 0) {
         lastWifiOkMs = millis();
         return;
@@ -290,6 +293,19 @@ void maintainWifiWatchdog() {
     if (millis() - lastWifiOkMs > w.rebootAfterMinutes * 60000UL) {
         logError("WiFi lost for %u min, rebooting", w.rebootAfterMinutes);
         restartNow(RestartReason::Software);
+    }
+}
+
+void maintainHeapWarning() {
+    static uint32_t checkedMs = 0;
+    static bool warned = false;
+    if (warned || millis() - checkedMs < 1000) {
+        return;
+    }
+    checkedMs = millis();
+    if (ESP.getMinFreeHeap() < kLowHeapBytes) {
+        warned = true;
+        logWarning("Internal memory was low: %u bytes, now %u", ESP.getMinFreeHeap(), ESP.getFreeHeap());
     }
 }
 
@@ -322,6 +338,10 @@ void requestTelemetry() {
 }
 
 void setup() {
+    // Larger blocks go to the PSRAM. The default is 4096, so that JSON documents, icons and copies of the configuration
+    // used up the internal RAM, which the WiFi driver cannot do without.
+    heap_caps_malloc_extmem_enable(kInternalMaxBytes);
+
     bootReason = computeBootReason();
     Serial.setRxBufferSize(4096);  // long lines pasted while the UI is drawing
     Serial.setTxBufferSize(2048);
@@ -357,7 +377,7 @@ void setup() {
     net::webBegin();
     net::pnmtBegin();
 
-    logInfo("Ready. Heap %u, PSRAM %u", ESP.getFreeHeap(), ESP.getFreePsram());
+    logInfo("Ready. Heap %u (lowest %u), PSRAM %u", ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getFreePsram());
     cliBegin();
 }
 
@@ -368,6 +388,7 @@ void loop() {
     cliLoop();
     maintainMdns();
     maintainWifiWatchdog();
+    maintainHeapWarning();
     hw::climateLoop();
     processMqtt();
     net::pnmtLoop();
@@ -396,6 +417,12 @@ void applyConfig(const Config& previous) {
         configureTime();
     }
     configureMqtt();
+    // Otherwise published after connecting only.
+    if (previous.mqtt.discovery != config.mqtt.discovery ||
+        previous.mqtt.discoveryPrefix != config.mqtt.discoveryPrefix) {
+        publishDiscovery();
+    }
+    requestTelemetry();
     net::pnmtConfigure();
 }
 

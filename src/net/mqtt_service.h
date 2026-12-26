@@ -24,7 +24,8 @@ struct MqttMessage {
 
 // Runs the MQTT client in its own task. All functions are safe to call from the main loop.
 void mqttBegin();
-// Applies new settings and subscriptions; forces a reconnect.
+// Applies new settings and subscriptions. Reconnects only if more than the topics changed; the retained messages of all
+// topics arrive again in any case.
 void mqttConfigure(const MqttSettings& settings);
 void mqttPublish(const String& topic, const String& payload, bool retain);
 bool mqttPoll(MqttMessage& out);

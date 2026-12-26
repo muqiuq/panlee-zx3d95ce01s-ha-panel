@@ -54,15 +54,15 @@ bool lvglBegin() {
     lv_tick_set_cb(tickCb);
 
     const size_t bufBytes = hw::kScreenWidth * kBufferLines * sizeof(uint16_t);
-    void* buf1 = heap_caps_malloc(bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    void* buf2 = heap_caps_malloc(bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!buf1 || !buf2) {
+    // One is enough: flushCb() copies the pixels before it returns. Internal RAM is scarce, WiFi needs it too.
+    void* buf = heap_caps_malloc(bufBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!buf) {
         return false;
     }
 
     lv_display_t* disp = lv_display_create(hw::kScreenWidth, hw::kScreenHeight);
     lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
-    lv_display_set_buffers(disp, buf1, buf2, bufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_buffers(disp, buf, nullptr, bufBytes, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flushCb);
 
     lv_indev_t* indev = lv_indev_create();

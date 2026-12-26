@@ -3,6 +3,7 @@
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <esp_task_wdt.h>
+#include <lwip/sockets.h>
 #include <topics.h>
 
 #include <algorithm>
@@ -10,12 +11,16 @@
 #include <deque>
 #include <mutex>
 
+#include "app/log.h"
+
 namespace net {
 
 namespace {
 
 constexpr size_t kMaxQueue = 64;
 constexpr uint32_t kRetryMs = 5000;
+constexpr uint32_t kWriteTimeoutMs = 3000;
+constexpr uint16_t kReadTimeoutS = 5;
 constexpr int kForeignBurst = 32;
 constexpr size_t kSearchMaxBytes = 128 * 1024;
 constexpr uint32_t kSearchQuietMs = 1500;  // no more answers for this long: the search is complete
@@ -33,7 +38,37 @@ std::atomic<uint32_t> connectionCount{0};
 std::atomic<int> lastState{MQTT_DISCONNECTED};
 std::atomic<bool> configured{false};
 
-WiFiClient wifiClient;
+// WiFiClient::write() waits up to 10 s and then keeps the connection, so that a few messages on a dead connection
+// block the task until the watchdog restarts the panel. This one gives up earlier and closes the connection.
+class MqttSocket : public WiFiClient {
+public:
+    size_t write(uint8_t data) override { return write(&data, 1); }
+
+    size_t write(const uint8_t* data, size_t size) override {
+        size_t sent = 0;
+        uint32_t progressMs = millis();
+        while (sent < size && WiFiClient::connected()) {
+            const int n = send(fd(), data + sent, size - sent, MSG_DONTWAIT);
+            if (n > 0) {
+                sent += n;
+                progressMs = millis();
+                esp_task_wdt_reset();
+            } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != ENOMEM) {
+                break;
+            } else if (millis() - progressMs > kWriteTimeoutMs) {
+                break;
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(10));
+            }
+        }
+        if (sent < size) {
+            stop();  // the server got only a part, nothing after it would make sense
+        }
+        return sent;
+    }
+};
+
+MqttSocket wifiClient;
 PubSubClient client(wifiClient);
 MqttSettings active;
 
@@ -46,6 +81,9 @@ topics::Collector found;
 uint32_t searchStartMs = 0;
 uint32_t searchAnswerMs = 0;
 bool foreignMessage = false;
+uint32_t connectedSinceMs = 0;
+bool failureLogged = false;
+bool reconnectNow = true;
 
 // False for messages that only a search subscribed to.
 bool isForPanel(const String& topic) {
@@ -78,6 +116,10 @@ void connect() {
     client.setServer(active.host.c_str(), active.port);
     if (!client.connect(active.clientId.c_str(), user, pass, willTopic.c_str(), 1, true, "offline")) {
         lastState = client.state();
+        if (!failureLogged) {
+            failureLogged = true;
+            app::logWarning("MQTT: no connection to %s: %s", active.host.c_str(), mqttStateName());
+        }
         return;
     }
     client.publish(willTopic.c_str(), "online", true);
@@ -86,6 +128,8 @@ void connect() {
         client.subscribe(t.c_str());
     }
     lastState = MQTT_CONNECTED;
+    connectedSinceMs = millis();
+    failureLogged = false;
     connected = true;
     ++connectionCount;
 }
@@ -95,7 +139,11 @@ void receive() {
     int n = 0;
     do {
         foreignMessage = false;
+        const uint32_t startMs = millis();
         client.loop();
+        if (millis() - startMs >= kReadTimeoutS * 1000U) {
+            wifiClient.stop();  // stuck in the middle of a message: what follows could not be understood
+        }
     } while (foreignMessage && ++n < kForeignBurst && wifiClient.available());
 }
 
@@ -144,24 +192,47 @@ void flushOutbound() {
     }
 }
 
+// Settings from the main loop. Only new topics do not need a new connection; subscribing again makes the server repeat
+// the retained messages, which the rebuilt tiles need.
+void takeSettings() {
+    MqttSettings next;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!settingsChanged) {
+            return;
+        }
+        next = pendingSettings;
+        settingsChanged = false;
+    }
+    const bool sameServer = next.host == active.host && next.port == active.port && next.user == active.user &&
+                            next.password == active.password && next.clientId == active.clientId &&
+                            next.baseTopic == active.baseTopic;
+    const std::vector<String> oldTopics = std::move(active.topics);
+    active = std::move(next);
+    if (sameServer && connected && client.connected()) {
+        for (const String& t : oldTopics) {
+            if (!isForPanel(t)) {
+                client.unsubscribe(t.c_str());
+            }
+        }
+        for (const String& t : active.topics) {
+            client.subscribe(t.c_str());
+        }
+        return;
+    }
+    if (client.connected()) {
+        client.disconnect();
+    }
+    connected = false;
+    reconnectNow = true;
+}
+
 void task(void*) {
     uint32_t lastAttemptMs = 0;
-    bool firstAttempt = true;
     esp_task_wdt_add(nullptr);
     for (;;) {
         esp_task_wdt_reset();
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            if (settingsChanged) {
-                active = pendingSettings;
-                settingsChanged = false;
-                if (client.connected()) {
-                    client.disconnect();
-                }
-                connected = false;
-                firstAttempt = true;
-            }
-        }
+        takeSettings();
 
         if (active.host.isEmpty() || WiFi.status() != WL_CONNECTED) {
             connected = false;
@@ -171,10 +242,16 @@ void task(void*) {
         }
 
         if (!client.connected()) {
+            if (connected) {
+                lastState = client.state();
+                app::logWarning("MQTT connection lost after %u s, WiFi %d dBm, heap %u (lowest %u)",
+                                (millis() - connectedSinceMs) / 1000, WiFi.RSSI(), ESP.getFreeHeap(),
+                                ESP.getMinFreeHeap());
+            }
             connected = false;
             failSearch();
-            if (firstAttempt || millis() - lastAttemptMs > kRetryMs) {
-                firstAttempt = false;
+            if (reconnectNow || millis() - lastAttemptMs > kRetryMs) {
+                reconnectNow = false;
                 lastAttemptMs = millis();
                 connect();
             }
@@ -192,7 +269,7 @@ void task(void*) {
 void mqttBegin() {
     client.setBufferSize(2048);
     client.setKeepAlive(30);
-    client.setSocketTimeout(5);
+    client.setSocketTimeout(kReadTimeoutS);
     client.setCallback(onMessage);
     xTaskCreatePinnedToCore(task, "mqtt", 8192, nullptr, 1, nullptr, 0);
 }

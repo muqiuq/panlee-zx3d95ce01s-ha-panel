@@ -18,6 +18,7 @@
 #include "ui/background.h"
 #include "ui/message.h"
 #include "ui/page_manager.h"
+#include "ui/icons.h"
 #include "ui/splash.h"
 #include "ui/ui.h"
 #include "version.h"
@@ -379,6 +380,23 @@ void handleSearchResult() {
     }
 }
 
+// Icon font and names for the icon picker, in parts so that the panel stays responsive. The last part is shorter.
+void handleIcons() {
+    if (!authorized()) {
+        return;
+    }
+    constexpr size_t kPart = 65536;
+    const std::string_view file = server.arg("file") == "names" ? ui::iconNamesFile() : ui::iconFontFile();
+    const long part = server.arg("part").toInt();
+    if (part < 0 || static_cast<size_t>(part) > file.size() / kPart) {
+        sendError(404, "no such part");
+        return;
+    }
+    const std::string_view data = file.substr(part * kPart, kPart);
+    server.sendHeader("Cache-Control", "private, max-age=31536000, immutable");  // the address contains the version
+    server.send_P(200, "application/octet-stream", data.data(), data.size());
+}
+
 void handleGetBackground() {
     if (!authorized()) {
         return;
@@ -530,6 +548,7 @@ void webBegin() {
     server.on("/api/pnmt", HTTP_POST, handlePnmt);
     server.on("/api/mqtt/search", HTTP_POST, handleSearchStart);
     server.on("/api/mqtt/search", HTTP_GET, handleSearchResult);
+    server.on("/api/icons", HTTP_GET, handleIcons);
     server.on("/api/background", HTTP_GET, handleGetBackground);
     server.on("/api/background", HTTP_DELETE, handleDeleteBackground);
     server.on("/api/background", HTTP_POST, handleBackgroundDone, handleBackgroundUpload);

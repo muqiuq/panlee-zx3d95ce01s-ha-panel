@@ -3,6 +3,7 @@
 #include <time.h>
 
 #include "detail.h"
+#include "icons.h"
 #include "net/mqtt_service.h"
 #include "page_manager.h"
 #include "theme.h"
@@ -15,51 +16,51 @@ using app::TileType;
 
 namespace {
 
-struct IconEntry {
-    const char* name;
-    const char* symbol;
-};
-
-const IconEntry kIcons[] = {
-    {"power", LV_SYMBOL_POWER},       {"home", LV_SYMBOL_HOME},         {"settings", LV_SYMBOL_SETTINGS},
-    {"bell", LV_SYMBOL_BELL},         {"charge", LV_SYMBOL_CHARGE},     {"tint", LV_SYMBOL_TINT},
-    {"audio", LV_SYMBOL_AUDIO},       {"play", LV_SYMBOL_PLAY},         {"up", LV_SYMBOL_UP},
-    {"down", LV_SYMBOL_DOWN},         {"warning", LV_SYMBOL_WARNING},   {"eye", LV_SYMBOL_EYE_OPEN},
-    {"eye_close", LV_SYMBOL_EYE_CLOSE}, {"wifi", LV_SYMBOL_WIFI},       {"refresh", LV_SYMBOL_REFRESH},
-    {"list", LV_SYMBOL_LIST},         {"bars", LV_SYMBOL_BARS},         {"image", LV_SYMBOL_IMAGE},
-    {"gps", LV_SYMBOL_GPS},           {"call", LV_SYMBOL_CALL},         {"envelope", LV_SYMBOL_ENVELOPE},
-    {"ok", LV_SYMBOL_OK},             {"loop", LV_SYMBOL_LOOP},         {"shuffle", LV_SYMBOL_SHUFFLE},
-    {"video", LV_SYMBOL_VIDEO},       {"battery", LV_SYMBOL_BATTERY_FULL}, {"bluetooth", LV_SYMBOL_BLUETOOTH},
-    {"keyboard", LV_SYMBOL_KEYBOARD}, {"drive", LV_SYMBOL_DRIVE},       {"file", LV_SYMBOL_FILE},
-    {"right", LV_SYMBOL_RIGHT},
-};
-
 const char* defaultIcon(TileType type) {
     switch (type) {
-        case TileType::Thermostat: return LV_SYMBOL_HOME;
-        case TileType::Switch: return LV_SYMBOL_POWER;
-        case TileType::Light: return LV_SYMBOL_CHARGE;
-        case TileType::Cover: return LV_SYMBOL_BARS;
-        case TileType::Sensor: return LV_SYMBOL_EYE_OPEN;
-        case TileType::BinarySensor: return LV_SYMBOL_BELL;
-        case TileType::Scene: return LV_SYMBOL_IMAGE;
-        case TileType::Button: return LV_SYMBOL_OK;
-        case TileType::Media: return LV_SYMBOL_AUDIO;
-        case TileType::Lock: return LV_SYMBOL_EYE_CLOSE;
-        case TileType::Fan: return LV_SYMBOL_LOOP;
-        case TileType::PageLink: return LV_SYMBOL_RIGHT;
-        case TileType::PanelClimate: return LV_SYMBOL_HOME;
+        case TileType::Thermostat: return "mdi:thermostat";
+        case TileType::Switch: return "mdi:power";
+        case TileType::Light: return "mdi:lightbulb";
+        case TileType::Cover: return "mdi:window-shutter";
+        case TileType::Sensor: return "mdi:eye";
+        case TileType::BinarySensor: return "mdi:bell";
+        case TileType::Scene: return "mdi:palette";
+        case TileType::Button: return "mdi:check";
+        case TileType::Media: return "mdi:music";
+        case TileType::Lock: return "mdi:lock";
+        case TileType::Fan: return "mdi:fan";
+        case TileType::PageLink: return "mdi:chevron-right";
+        case TileType::PanelClimate: return "mdi:home-thermometer";
+        case TileType::Symbol: return "mdi:home";
         default: return "";
     }
 }
 
-const char* iconSymbol(const String& name, TileType type) {
-    for (const auto& icon : kIcons) {
-        if (name == icon.name) {
-            return icon.symbol;
-        }
+String tileSymbol(const app::TileConfig& cfg) {
+    const String text = iconText(cfg.icon);
+    return text.isEmpty() ? iconText(defaultIcon(cfg.type)) : text;
+}
+
+// Types that show their icon instead of a value.
+bool isAction(TileType type) {
+    return type == TileType::Scene || type == TileType::Button || type == TileType::PageLink;
+}
+
+// Types whose icon has the color of the tile only while they are on.
+bool hasOnState(TileType type) {
+    switch (type) {
+        case TileType::Thermostat:
+        case TileType::Switch:
+        case TileType::Light:
+        case TileType::Cover:
+        case TileType::BinarySensor:
+        case TileType::Media:
+        case TileType::Lock:
+        case TileType::Fan:
+            return true;
+        default:
+            return false;
     }
-    return defaultIcon(type);
 }
 
 constexpr const char* kFlame = "\uF06D";  // only in font_flame_28
@@ -111,6 +112,18 @@ lv_obj_t* makeLabel(lv_obj_t* parent, const lv_font_t* font, lv_color_t color) {
     return label;
 }
 
+// Long titles take two lines, the rest is cut with dots. Returns the height.
+int32_t fitTitle(lv_obj_t* label, const String& title, int32_t width) {
+    const lv_font_t* font = &lv_font_montserrat_20;
+    const int32_t lineSpace = lv_obj_get_style_text_line_space(label, LV_PART_MAIN);
+    const int32_t lineHeight = lv_font_get_line_height(font);
+    lv_point_t size;
+    lv_text_get_size(&size, title.c_str(), font, 0, lineSpace, width, LV_TEXT_FLAG_NONE);
+    const int32_t height = size.y > lineHeight ? 2 * lineHeight + lineSpace : lineHeight;
+    lv_obj_set_size(label, width, height);
+    return height;
+}
+
 bool isControllable(TileType t) {
     switch (t) {
         case TileType::Thermostat:
@@ -159,7 +172,14 @@ void Tile::build(lv_obj_t* parent, int x, int y, int w, int h) {
     }
 
     const int inner = w - 28;
-    icon_ = makeLabel(obj_, &lv_font_montserrat_28, th.textSecondary);
+    if (cfg_.look != app::TileLook::Normal) {
+        buildSymbol(inner);
+        return;
+    }
+
+    const String symbol = tileSymbol(cfg_);
+    icon_ = makeLabel(obj_, iconFont(IconSize::Small), th.textSecondary);
+    lv_label_set_text(icon_, isAction(cfg_.type) ? "" : symbol.c_str());
     lv_obj_align(icon_, LV_ALIGN_TOP_LEFT, 0, 0);
     if (cfg_.type == TileType::Thermostat && !cfg_.actionTopic.isEmpty()) {
         flame_ = makeLabel(obj_, &font_flame_28, th.off);
@@ -168,28 +188,43 @@ void Tile::build(lv_obj_t* parent, int x, int y, int w, int h) {
     }
 
     title_ = makeLabel(obj_, &lv_font_montserrat_20, th.textSecondary);
-    lv_obj_set_width(title_, inner);
     lv_label_set_long_mode(title_, LV_LABEL_LONG_DOT);
     lv_label_set_text(title_, cfg_.title.c_str());
-    // Long titles take two lines, the rest is cut with dots; sub_ stays above them.
-    const int32_t lineSpace = lv_obj_get_style_text_line_space(title_, LV_PART_MAIN);
-    const int32_t lineHeight = lv_font_get_line_height(&lv_font_montserrat_20);
-    lv_point_t size;
-    lv_text_get_size(&size, cfg_.title.c_str(), &lv_font_montserrat_20, 0, lineSpace, inner, LV_TEXT_FLAG_NONE);
-    const int32_t titleH = size.y > lineHeight ? 2 * lineHeight + lineSpace : lineHeight;
-    lv_obj_set_height(title_, titleH);
+    const int32_t titleH = fitTitle(title_, cfg_.title, inner);  // sub_ stays above it
     lv_obj_align(title_, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     value_ = makeLabel(obj_, &lv_font_montserrat_48, th.text);
     lv_obj_set_width(value_, inner);
     lv_label_set_long_mode(value_, LV_LABEL_LONG_DOT);
     lv_obj_align(value_, LV_ALIGN_LEFT_MID, 0, -12);
+    if (isAction(cfg_.type)) {
+        lv_obj_set_style_text_font(value_, iconFont(IconSize::Medium), 0);
+        lv_obj_set_style_text_color(value_, parseColor(cfg_.color, th.accent), 0);
+        lv_label_set_text(value_, symbol.c_str());
+    }
 
     sub_ = makeLabel(obj_, &lv_font_montserrat_20, th.textSecondary);
     lv_obj_set_width(sub_, inner);
     lv_label_set_long_mode(sub_, LV_LABEL_LONG_DOT);
     lv_obj_align(sub_, LV_ALIGN_BOTTOM_LEFT, 0, -titleH - 6);
 
+    renderFace();
+}
+
+// A big symbol in the middle, with the title below it if wanted.
+void Tile::buildSymbol(int w) {
+    int titleH = 0;
+    if (cfg_.look == app::TileLook::SymbolAndTitle && !cfg_.title.isEmpty()) {
+        title_ = makeLabel(obj_, &lv_font_montserrat_20, theme().text);
+        lv_label_set_long_mode(title_, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(title_, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_text(title_, cfg_.title.c_str());
+        titleH = fitTitle(title_, cfg_.title, w);
+        lv_obj_align(title_, LV_ALIGN_BOTTOM_MID, 0, 0);
+    }
+    icon_ = makeLabel(obj_, iconFont(titleH ? IconSize::Large : IconSize::Huge), theme().textSecondary);
+    lv_label_set_text(icon_, tileSymbol(cfg_).c_str());
+    lv_obj_align(icon_, LV_ALIGN_CENTER, 0, -titleH / 2);
     renderFace();
 }
 
@@ -254,7 +289,6 @@ void Tile::renderFace() {
     String value;
     String sub;
     bool active = false;
-    bool bigSymbol = false;
 
     auto percent = [this]() {
         const float pct = (num_ - cfg_.min) / (cfg_.max - cfg_.min) * 100.0f;
@@ -316,11 +350,6 @@ void Tile::renderFace() {
             }
             break;
         }
-        case TileType::Scene:
-        case TileType::Button:
-        case TileType::PageLink:
-            bigSymbol = true;
-            break;
         case TileType::PanelClimate: {
             value = fmt(app::panelTemperature()) + "°";
             const float h = app::panelHumidity();
@@ -331,23 +360,23 @@ void Tile::renderFace() {
             break;
     }
 
-    const char* symbol = iconSymbol(cfg_.icon, cfg_.type);
-    if (bigSymbol) {
-        lv_label_set_text(icon_, "");
-        lv_obj_set_style_text_font(value_, &lv_font_montserrat_48, 0);
-        lv_obj_set_style_text_color(value_, parseColor(cfg_.color, th.accent), 0);
-        lv_label_set_text(value_, symbol);
-    } else {
-        lv_label_set_text(icon_, symbol);
-        lv_obj_set_style_text_color(icon_, active ? accent() : th.textSecondary, 0);
-        if (cfg_.type == TileType::Media) {
-            lv_obj_set_style_text_font(value_, &lv_font_montserrat_20, 0);
-            lv_label_set_text(value_, value.c_str());
-        } else {
-            setValueText(value_, value, cfg_.valueSize);
-        }
-        lv_obj_set_style_text_color(value_, cfg_.type == TileType::Lock && active ? th.warning : th.text, 0);
+    if (cfg_.look != app::TileLook::Normal) {
+        const lv_color_t color = hasOnState(cfg_.type) ? (active ? accent() : th.textSecondary)
+                                                       : parseColor(cfg_.color, th.accent);
+        lv_obj_set_style_text_color(icon_, color, 0);
+        return;
     }
+    if (isAction(cfg_.type)) {
+        return;
+    }
+    lv_obj_set_style_text_color(icon_, active ? accent() : th.textSecondary, 0);
+    if (cfg_.type == TileType::Media) {
+        lv_obj_set_style_text_font(value_, &lv_font_montserrat_20, 0);
+        lv_label_set_text(value_, value.c_str());
+    } else {
+        setValueText(value_, value, cfg_.valueSize);
+    }
+    lv_obj_set_style_text_color(value_, cfg_.type == TileType::Lock && active ? th.warning : th.text, 0);
     lv_label_set_text(sub_, sub.c_str());
 }
 

@@ -12,9 +12,11 @@ Everything is configured through a built-in web interface; all communication wit
 **On the panel**
 
 - Multiple pages, each with a **2×2 grid of configurable tiles** — switch pages with the ◀ ▶ buttons or by swiping on the bottom bar (no animations)
-- **14 tile types:** thermostat, switch, light, cover/blind, sensor, binary sensor, scene/script, button, media player, lock, fan, clock/date, page link, empty — plus a tile for the **built-in temperature/humidity sensor**
+- **15 tile types:** thermostat, switch, light, cover/blind, sensor, binary sensor, scene/script, button, media player, lock, fan, clock/date, page link, symbol (just a big icon), empty — plus a tile for the **built-in temperature/humidity sensor**
 - Controlling tiles don't act on tap — they open a **detail page** with the actual controls
   (toggle, sliders, −/+ for the thermostat, open/stop/close, play/pause, …)
+- **7,400 icons**: the complete Material Design Icons set, with the same names as in Home Assistant, searchable in the web interface
+- Per-tile **look**: normal, or one **big symbol** with or without the title, in a color of your choice
 - Per-tile **"Are you sure?"** confirmation and **text size** of the value
 - **Pop-up messages** (info / warning / error / alarm) with optional answer buttons (OK, Yes/No, OK/Cancel), sent via MQTT or the web interface
 - **Dim and sleep** after inactivity; a touch wakes the screen without triggering anything
@@ -272,6 +274,8 @@ lib/pnmt/ PNMT-UDP v1 codec (platform-independent; host tests: pio test -e nativ
 lib/console/ building blocks of the command line (platform-independent, host tests)
 lib/topics/ MQTT topic filters and message collection for the entity search (platform-independent, host tests)
 lib/rings/ renderer of the start animation (platform-independent)
+lib/iconnames/ finds icons by name (platform-independent)
+assets/   icon font and names (embedded into the firmware at build time)
 web/      web interface (embedded into the firmware at build time)
 tools/    build scripts
 docs/     board notes, plan, development notes
@@ -283,7 +287,8 @@ More: [docs/Plan.md](docs/Plan.md) (design) · [docs/Development.md](docs/Develo
 
 [PlatformIO](https://platformio.org/) · [Arduino-ESP32](https://github.com/espressif/arduino-esp32) ·
 [LVGL](https://lvgl.io/) · [LovyanGFX](https://github.com/lovyan03/LovyanGFX) ·
-[ArduinoJson](https://arduinojson.org/) · [PubSubClient](https://github.com/knolleary/pubsubclient)
+[ArduinoJson](https://arduinojson.org/) · [PubSubClient](https://github.com/knolleary/pubsubclient) ·
+[Material Design Icons](https://pictogrammers.com/library/mdi/) ([license](assets/LICENSE-mdi.txt))
 
 Display timing and pinout based on the [openHASP](https://github.com/HASwitchPlate/openHASP) configuration for this board.
 

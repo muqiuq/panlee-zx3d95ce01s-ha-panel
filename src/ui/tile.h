@@ -55,6 +55,7 @@ private:
     String withMode(const String& text) const;
 
     void build(lv_obj_t* parent, int x, int y, int w, int h);
+    void buildSymbol(int w);
     void renderFace();
     void renderDetail();
     void onClick();

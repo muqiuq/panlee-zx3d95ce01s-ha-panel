@@ -71,7 +71,25 @@ void Renderer::begin(Tables* tables, Buffers* buffers) {
         t_->white[i] = static_cast<uint8_t>(210.0f * expf(-core * core / 2.6f));
         t_->cover[i] = static_cast<uint8_t>(255.0f * (1.0f - smooth((d - 5.6f) / 3.0f)));
     }
-    std::fill_n(b_->near, kSize * kSize, 0xFFFF);
+    for (int i = 0; i < kScales * 4; ++i) {
+        const auto& stamp = t_->stamp[i / 4][i / 2 % 2][i % 2];
+        for (int y = 0; y < kStampSize; ++y) {
+            int first = 0;
+            int last = kStampSize - 1;
+            while (last >= first && !t_->cover[stamp[y][last]]) {
+                --last;
+            }
+            while (first < last && !t_->cover[stamp[y][first]]) {
+                ++first;
+            }
+            t_->first[i / 4][i / 2 % 2][i % 2][y] = static_cast<uint8_t>(first);
+            t_->last[i / 4][i / 2 % 2][i % 2][y] = static_cast<uint8_t>(last < 0 ? 0 : last);
+            if (last < 0) {
+                t_->first[i / 4][i / 2 % 2][i % 2][y] = 1;
+            }
+        }
+    }
+    std::fill_n(t_->near, kBand * kSize, 0xFFFF);
 }
 
 void Renderer::addGlow(float x, float y, const uint8_t* color, float level) {
@@ -93,11 +111,11 @@ void Renderer::addGlow(float x, float y, const uint8_t* color, float level) {
     }
 }
 
-// Marks the distance to the center line for every pixel around one half of a ring.
-void Renderer::drawHalf(int index, bool front, float seconds, float level) {
+// Finds the points along one half of a ring.
+void Renderer::placeHalf(Half& half, int index, bool front, float seconds, float level) {
     const Ring& ring = kRings[index];
-    std::fill_n(t_->left, kSize, static_cast<int16_t>(kSize));
-    std::fill_n(t_->right, kSize, static_cast<int16_t>(-1));
+    half.ring = index;
+    half.count = 0;
 
     // Flat towards the viewer at the start and at the end, spinning fastest in between.
     const float end = kDurationMs / 1000.0f;
@@ -113,10 +131,9 @@ void Renderer::drawHalf(int index, bool front, float seconds, float level) {
     const float light = ring.light * seconds;
     const int points = static_cast<int>(ring.radius * kPi / kSpacing);
     const bool upper = (depth >= 0) == front;  // the half with sin(s) > 0 is in front
-    // Points across the axis, to the side of this half.
     const float side = upper == (tilt >= 0) ? 1.0f : -1.0f;
-    const int sideX = static_cast<int>(-uy * side * 256.0f);
-    const int sideY = static_cast<int>(ux * side * 256.0f);
+    half.sideX = static_cast<int>(-uy * side * 256.0f);
+    half.sideY = static_cast<int>(ux * side * 256.0f);
     for (int i = 0; i <= points; ++i) {
         const float turn = (upper ? 0.0f : 0.5f) + 0.5f * i / points;
         if (turn > drawn) {
@@ -143,36 +160,71 @@ void Renderer::drawHalf(int index, bool front, float seconds, float level) {
         const int left = x2 / 2 - kStampReach;
         const int top = y2 / 2 - kStampReach;
         const int scale = std::min(kScales - 1, std::max(0, static_cast<int>((z + 1.0f) * 0.5f * (kScales - 1) + 0.5f)));
-        const auto& stamp = t_->stamp[scale][y2 & 1][x2 & 1];
         // At the axis the halves meet exactly; the ends must not cut into the other half.
         const bool atEnd = std::min(i, points - i) * kSpacing < 14.0f;
-        const uint16_t dark = static_cast<uint16_t>(255.0f * (1.0f - std::min(1.0f, bright)));
-        if (left < 0 || top < 0 || left + kStampSize > kSize || top + kStampSize > kSize) {
+        const float dark = 255.0f * (1.0f - std::min(1.0f, bright));
+        if (left < 0 || top < 0 || left + kStampSize > kSize || top + kStampSize > kSize || half.count == kMaxPoints) {
             continue;
         }
-        for (int row = 0; row < kStampSize; ++row) {
-            uint16_t* line = &b_->near[(top + row) * kSize + left];
+        half.points[half.count++] = {static_cast<int16_t>(left),   static_cast<int16_t>(top),
+                                     static_cast<uint8_t>(scale),  static_cast<uint8_t>((y2 & 1) << 1 | (x2 & 1)),
+                                     static_cast<uint8_t>(dark),   atEnd};
+    }
+}
+
+// Marks the distance to the center line for every pixel of the band around one half of a ring.
+void Renderer::drawHalf(const Half& half, int bandTop) {
+    std::fill_n(t_->left, kBand, static_cast<int16_t>(kSize));
+    std::fill_n(t_->right, kBand, static_cast<int16_t>(-1));
+    for (int i = 0; i < half.count; ++i) {
+        const Point& p = half.points[i];
+        const int from = std::max(0, bandTop - p.top);
+        const int to = std::min(kStampSize, bandTop + kBand - p.top);
+        if (from >= to) {
+            continue;
+        }
+        const auto& stamp = t_->stamp[p.scale][p.half >> 1][p.half & 1];
+        const uint8_t* firsts = t_->first[p.scale][p.half >> 1][p.half & 1];
+        const uint8_t* lasts = t_->last[p.scale][p.half >> 1][p.half & 1];
+        for (int row = from; row < to; ++row) {
+            const int y = p.top + row - bandTop;
+            uint16_t* line = &t_->near[y * kSize + p.left];
             const uint8_t* d = stamp[row];
-            int across = (left - kSize / 2) * sideX + (top + row - kSize / 2) * sideY;
-            for (int col = 0; col < kStampSize; ++col, across += sideX) {
-                const uint16_t value = static_cast<uint16_t>(d[col] << 8 | dark);
-                if (value < line[col] && (!atEnd || across >= 0)) {
-                    line[col] = value;
+            const int first = firsts[row];
+            const int last = lasts[row];
+            if (first > last) {
+                continue;
+            }
+            if (p.atEnd) {
+                int across = (p.left + first - kSize / 2) * half.sideX + (p.top + row - kSize / 2) * half.sideY;
+                for (int col = first; col <= last; ++col, across += half.sideX) {
+                    const uint16_t value = static_cast<uint16_t>(d[col] << 8 | p.dark);
+                    if (value < line[col] && across >= 0) {
+                        line[col] = value;
+                    }
+                }
+            } else {
+                for (int col = first; col <= last; ++col) {
+                    const uint16_t value = static_cast<uint16_t>(d[col] << 8 | p.dark);
+                    if (value < line[col]) {
+                        line[col] = value;
+                    }
                 }
             }
-            t_->left[top + row] = std::min(t_->left[top + row], static_cast<int16_t>(left));
-            t_->right[top + row] = std::max(t_->right[top + row], static_cast<int16_t>(left + kStampSize - 1));
+            t_->left[y] = std::min(t_->left[y], static_cast<int16_t>(p.left + first));
+            t_->right[y] = std::max(t_->right[y], static_cast<int16_t>(p.left + last));
         }
     }
 }
 
 // Puts the marked half over what is there already and clears the marks.
-void Renderer::compose(int index, uint16_t* out) {
+void Renderer::compose(int index) {
     const uint8_t* color = kRings[index].color;
-    for (int y = 0; y < kSize; ++y) {
-        uint16_t* line = &b_->near[y * kSize];
-        uint16_t* pixels = &out[y * kSize];
-        for (int x = t_->left[y]; x <= t_->right[y]; ++x) {
+    for (int y = 0; y < kBand; ++y) {
+        uint16_t* line = &t_->near[y * kSize];
+        uint16_t* pixels = &t_->pixels[y * kSize];
+        const int right = t_->right[y];
+        for (int x = t_->left[y]; x <= right; ++x) {
             const uint16_t value = line[x];
             if (value == 0xFFFF) {
                 continue;
@@ -233,9 +285,10 @@ void Renderer::blurGlow() {
     }
 }
 
-// Adds the glow, enlarged to the full size.
-void Renderer::finish(uint16_t* out) {
-    for (int y = 0; y < kSize; ++y) {
+// Adds the glow, enlarged to the full size, and writes the band to the frame.
+void Renderer::finish(uint16_t* out, int bandTop) {
+    const uint16_t* in = t_->pixels;
+    for (int y = bandTop; y < bandTop + kBand; ++y) {
         const uint16_t* above = &b_->glow[y / kCell * kCells * 3];
         const uint16_t* below = above + kCells * 3;
         const int fy = y % kCell;
@@ -252,12 +305,20 @@ void Renderer::finish(uint16_t* out) {
                 step[c] = to - from[c];
                 from[c] = to;
             }
-            for (int i = 0; i < kCell; ++i, ++out) {
+            // Too little to change a pixel, the dithering alone does not either.
+            if (std::max(std::max(std::max(value[0], value[1]), value[2]),
+                         std::max(std::max(from[0], from[1]), from[2]) * kCell) < 256) {
+                memcpy(out, in, kCell * sizeof(uint16_t));
+                in += kCell;
+                out += kCell;
+                continue;
+            }
+            for (int i = 0; i < kCell; ++i, ++in, ++out) {
                 // Dithering hides the steps of RGB565 in the glow.
                 const int dither = kDither[y & 3][i & 3];
-                const int r = (*out >> 8 & 0xF8) + (value[0] >> 8) + dither;
-                const int g = (*out >> 3 & 0xFC) + (value[1] >> 8) + dither / 2;
-                const int b = (*out << 3 & 0xF8) + (value[2] >> 8) + dither;
+                const int r = (*in >> 8 & 0xF8) + (value[0] >> 8) + dither;
+                const int g = (*in >> 3 & 0xFC) + (value[1] >> 8) + dither / 2;
+                const int b = (*in << 3 & 0xF8) + (value[2] >> 8) + dither;
                 *out = pack(std::min(255, r), std::min(255, g), std::min(255, b));
                 value[0] += step[0];
                 value[1] += step[1];
@@ -272,18 +333,23 @@ void Renderer::render(uint16_t* out, int32_t ms) {
     const float left = kDurationMs / 1000.0f - seconds;
     const float level = (1.0f + 0.5f * smooth((1.7f - left) / 0.5f)) * smooth(left / 0.8f);
 
-    std::fill_n(out, kSize * kSize, pack(kBackground[0], kBackground[1], kBackground[2]));
     memset(b_->glow, 0, sizeof(b_->glow));
     for (int i = 0; i < 6; ++i) {
-        const int ring = i < 3 ? i : 5 - i;
-        drawHalf(ring, i >= 3, seconds, level);
-        compose(ring, out);
+        placeHalf(b_->halves[i], i < 3 ? i : 5 - i, i >= 3, seconds, level);
     }
     // A pulsing light in the center.
     constexpr uint8_t kCore[3] = {150, 190, 255};
     addGlow(kCenter, kCenter, kCore, level * smooth((seconds - 0.6f) / 1.5f) * (165.0f + 45.0f * sinf(seconds * 5.0f)));
     blurGlow();
-    finish(out);
+
+    for (int top = 0; top < kSize; top += kBand) {
+        std::fill_n(t_->pixels, kBand * kSize, pack(kBackground[0], kBackground[1], kBackground[2]));
+        for (const Half& half : b_->halves) {
+            drawHalf(half, top);
+            compose(half.ring);
+        }
+        finish(&out[top * kSize], top);
+    }
 }
 
 }  // namespace rings

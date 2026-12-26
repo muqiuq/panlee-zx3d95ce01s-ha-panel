@@ -67,6 +67,14 @@ input[type=range]{padding:0;accent-color:var(--a)}
 .preview .nav{position:absolute;left:0;right:0;bottom:0;height:26px;font-size:11px;display:flex;align-items:center;justify-content:center}
 #con{height:min(60vh,560px);overflow:auto;margin:0 0 10px;padding:10px;background:#080b10;border:1px solid var(--b);border-radius:6px;font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}#con b{color:var(--a);font-weight:600}
 pre.yaml{margin:0;padding:10px;overflow-x:auto;background:#080b10;border:1px solid var(--b);border-radius:6px;font:13px/1.45 var(--mono)}
+dialog{width:min(720px,94vw);background:var(--p);color:var(--t);border:1px solid var(--b);border-radius:10px;padding:14px}
+dialog::backdrop{background:#000a}
+.icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:6px;height:56vh;overflow:auto;align-content:start;margin-bottom:10px}
+.icons button{padding:6px 4px;font-size:11px;overflow-wrap:anywhere;line-height:1.2}
+.icons .sec{grid-column:1/-1;font-size:12px;margin-top:4px}
+.icons button.on{border-color:var(--a)}
+.mdi{font:24px/1 mdi}.icons .mdi{display:block;font-size:36px;margin-bottom:4px}
+.ibtn{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:4px 9px;text-align:left;overflow-wrap:anywhere}
 canvas{border-radius:10px;border:1px solid var(--b);max-width:100%}
 progress{width:100%}
 #savebar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:10px 16px;background:#1d2a1f;border-top:1px solid #2b7a52;z-index:10}
@@ -134,6 +142,13 @@ progress{width:100%}
     </div>
   </div>
   <div class="card full" id="tileEditor"></div>
+  <dialog id="iconDlg">
+    <h2>Choose an icon</h2>
+    <div class="row" style="flex-wrap:nowrap"><input id="iconFind" type="search" placeholder="Search, e.g. lamp, washing machine, Heizung"><button id="iconNone">Default</button><button id="iconClose">Cancel</button></div>
+    <div class="row" style="flex-wrap:nowrap"><select id="iconCategory"><option value="">All categories</option></select><select id="iconStyle"><option value="">All styles</option><option value="filled">Filled</option><option value="outline">Outline</option></select></div>
+    <div class="icons" id="iconGrid"></div>
+    <span class="muted" id="iconInfo"></span>
+  </dialog>
 </section>
 
 <section id="s-ha">
@@ -494,8 +509,10 @@ const TYPES={
  clock:{n:'Clock / date',f:[]},
  page_link:{n:'Page link',f:[['page','Target page','p']]},
  panel_climate:{n:'Built-in temperature',f:[['decimals','Decimals','n']]},
+ symbol:{n:'Symbol (not clickable)',d:{look:'symbol_title'},f:[]},
 };
-const ICONS=['','power','home','settings','bell','charge','tint','audio','play','up','down','warning','eye','eye_close','wifi','refresh','list','bars','image','gps','call','envelope','ok','loop','shuffle','video','battery','bluetooth','keyboard','drive','file','right'];
+// Types whose symbol has its color only while they are on.
+const ON_STATE=['thermostat','switch','light','cover','binary_sensor','media','lock','fan'];
 const TILE_DEFAULTS={title:'',icon:'',color:'',confirm:false,payloadOn:'ON',payloadOff:'OFF',min:0,max:100,step:1,decimals:1,page:0};
 const MAX_PAGES=10,PAGE_TILES=4;
 // Home Assistant entities that can fill a tile. s = state topic prefix (<base>/<domain>/<object id>), id = object id, a = values of the attributes listed in `attrs`.
@@ -604,14 +621,15 @@ function renderTileEditor(){
   if(tile.type!=='empty'){
     const common=h('div',{className:'g3'},
       field('Title',h('input',{value:tile.title||'',maxLength:32,on:{input:e=>upd('title',e.target.value)}})),
-      field('Icon',h('select',{on:{change:e=>upd('icon',e.target.value)}},ICONS.map(i=>h('option',{value:i,selected:i===(tile.icon||'')},i||'(default)')))),
+      h('div',{className:'f'},h('span',{},'Icon'),h('button',{className:'ibtn',on:{click:()=>pickIcon(tile)}},iconGlyph(tile.icon),(tile.icon||'(default)').replace(/^mdi:/,''))),
       field('Color',h('div',{className:'row',style:'margin:0;flex-wrap:nowrap'},
         h('input',{type:'checkbox',checked:!!tile.color,on:{change:e=>{upd('color',e.target.checked?'#FFB300':'');renderTileEditor()}}}),
         h('input',{type:'color',value:tile.color||'#FFB300',disabled:!tile.color,on:{input:e=>upd('color',e.target.value.toUpperCase())}}))));
     kids.push(common);
     if(def.c)kids.push(h('label',{className:'f chk'},h('input',{type:'checkbox',checked:!!tile.confirm,on:{change:e=>upd('confirm',e.target.checked)}}),h('span',{},'Ask "Are you sure?" before sending commands')));
-    const g=h('div',{className:'g2'});
-    if(!['scene','button','media','page_link'].includes(tile.type))g.append(field('Value size',h('select',{on:{change:e=>upd('valueSize',e.target.value)}},[['large','Large (smaller if too long)'],['medium','Medium'],['small','Small']].map(([v,n])=>h('option',{value:v,selected:v===(tile.valueSize||'large')},n)))));
+    const g=h('div',{className:'g2'}),normal=(tile.look||'normal')==='normal';
+    g.append(field('Look',h('select',{on:{change:e=>{upd('look',e.target.value);renderTileEditor()}}},[['normal','Normal'],['symbol_title','Big symbol with title'],['symbol','Big symbol only']].filter(([v])=>v!=='normal'||tile.type!=='symbol').map(([v,n])=>h('option',{value:v,selected:v===(tile.look||'normal')},n)))));
+    if(normal&&!['scene','button','media','page_link'].includes(tile.type))g.append(field('Value size',h('select',{on:{change:e=>upd('valueSize',e.target.value)}},[['large','Large (smaller if too long)'],['medium','Medium'],['small','Small']].map(([v,n])=>h('option',{value:v,selected:v===(tile.valueSize||'large')},n)))));
     def.f.forEach(([k,label,kind])=>{
       let input;
       if(kind==='p')input=h('select',{on:{change:e=>upd(k,Number(e.target.value))}},cfg.pages.map((p,i)=>h('option',{value:i,selected:i===(tile[k]||0)},(i+1)+'. '+(p.name||''))));
@@ -620,6 +638,7 @@ function renderTileEditor(){
       g.append(field(label,input));
     });
     kids.push(g);
+    if(!normal&&ON_STATE.includes(tile.type))kids.push(h('p',{className:'muted'},'The symbol has the chosen color while the state is on, and is gray otherwise.'));
     if(def.c&&tile.type!=='scene'&&tile.type!=='button')kids.push(h('p',{className:'muted'},'Tapping this tile opens a detail page with the controls.'));
   }
   ed.replaceChildren(...kids);renderEntityPick();
@@ -631,6 +650,145 @@ function setupPageControls(){
   $('#pageLeft').onclick=()=>move(-1);$('#pageRight').onclick=()=>move(1);
   $('#pageDel').onclick=()=>{if(confirm('Delete page "'+cfg.pages[sp].name+'"?')){cfg.pages.splice(sp,1);sp=Math.max(0,sp-1);markDirty();renderPages()}};
   $('#pageShow').onclick=()=>panel('page',sp+1);
+}
+
+// ---------- icons ----------
+// Material Design Icons, from the panel itself; tools/build_icons.py describes the file with the names.
+const ICON_IDEAS='lightbulb,ceiling-light,floor-lamp,led-strip-variant,power,power-socket-eu,toggle-switch,flash,thermostat,thermometer,radiator,fire,snowflake,water,water-percent,fan,air-conditioner,window-open-variant,window-shutter,blinds,curtains,door,door-open,garage,gate,lock,lock-open-variant,key,shield-home,bell,motion-sensor,cctv,smoke-detector,alarm-light,home,sofa,bed,shower,toilet,silverware-fork-knife,stove,fridge,coffee,dishwasher,washing-machine,tumble-dryer,robot-vacuum,television,speaker,music,play-pause,weather-sunny,weather-night,weather-partly-cloudy,weather-rainy,flower,tree,sprinkler,pool,grill,car,ev-station,solar-power,battery,transmission-tower,wifi,cog,account,baby-face,dog,cat,mailbox,trash-can,calendar,clock-outline,palette,star,heart,exit-run,sleep'.split(',');
+// Words that are not in the icon names, mostly German: "words: icons". Umlauts are written ae, oe, ue.
+const ICON_WORDS=Object.fromEntries(`
+licht lampe leuchte beleuchtung light:lightbulb ceiling-light lamp floor-lamp desk-lamp wall-sconce
+deckenlampe deckenlicht:ceiling-light|stehlampe:floor-lamp|tischlampe:desk-lamp lamp|nachtlicht:lightbulb-night|aussenlicht:outdoor-lamp coach-lamp|lichterkette:string-lights
+schalter:light-switch toggle-switch electric-switch power|steckdose:power-socket-eu power-socket-ch power-plug|strom energie electricity:flash lightning-bolt transmission-tower meter-electric
+stromzaehler zaehler:meter-electric counter gauge|solar photovoltaik pv:solar-power solar-panel solar-power-variant|batterie akku:battery home-battery|ein aus einaus:power power-on power-off
+heizung heizen heating heater:radiator heating-coil fire thermostat water-boiler heat-pump|bodenheizung fussbodenheizung:heating-coil|waermepumpe:heat-pump|boiler warmwasser:water-boiler water-thermometer|kamin ofen fireplace:fireplace stove fire
+temperatur temperature:thermometer home-thermometer thermostat|feuchtigkeit luftfeuchtigkeit feuchte humidity:water-percent|klima klimaanlage kuehlen cooling ac:air-conditioner snowflake|luefter ventilator lueftung ventilation:fan ceiling-fan hvac
+entfeuchter:air-humidifier-off|befeuchter:air-humidifier|luftqualitaet:air-filter molecule-co2|fenster:window-closed-variant window-open-variant window-closed|dachfenster:window-open-variant home-roof
+rollladen rolladen storen rollo jalousie lamellen shutter:window-shutter blinds roller-shade window-shutter-open|markise sonnenstore:awning awning-outline|vorhang vorhaenge gardine:curtains
+tuer haustuer eingang entrance:door door-open door-closed|garagentor garage:garage garage-open garage-variant|tor gartentor:gate gate-open|schloss tuerschloss abschliessen:lock lock-open-variant key|schluessel:key key-variant|klingel tuerklingel:doorbell bell bell-ring
+alarm alarmanlage sicherheit security:shield-home alarm-light bell-ring security|kamera ueberwachung:cctv camera webcam|bewegung bewegungsmelder praesenz presence:motion-sensor run walk|rauch rauchmelder:smoke-detector|wasserleck leck:water-alert pipe-leak
+haus zuhause daheim:home home-variant|abwesend weg away:home-export-outline exit-run walk|anwesend:home-account|ferien urlaub holiday vacation:beach bag-suitcase palm-tree|gast gaeste guest:account-group account-heart
+wohnzimmer stube living:sofa television sofa-single|schlafzimmer bedroom:bed bed-king bed-double|kinderzimmer kind kinder child:teddy-bear human-child baby-face|kueche kitchen:silverware-fork-knife stove countertop fridge pot-steam|bad badezimmer bathroom:shower bathtub shower-head|dusche:shower shower-head|badewanne:bathtub|wc klo toilette:toilet paper-roll
+buero arbeitszimmer office:desk office-building chair-rolling|esszimmer essen dining:silverware-fork-knife table-chair|keller basement cellar:home-floor-b stairs-down bottle-wine|dach dachgeschoss dachboden estrich attic roof:home-roof home-floor-a|erdgeschoss parterre:home-floor-0 home-floor-g|obergeschoss stock floor:home-floor-1 home-floor-2 stairs-up|flur gang korridor hallway:door coat-rack hanger|treppe treppenhaus:stairs|waschkueche waschraum laundry:washing-machine tumble-dryer|balkon terrasse balcony terrace:balcony table-furniture umbrella-beach|garten garden:flower tree grass sprinkler|werkstatt workshop:hammer-screwdriver tools
+waschmaschine:washing-machine|trockner tumbler:tumble-dryer|geschirrspueler abwaschmaschine:dishwasher|kuehlschrank refrigerator:fridge|gefrierschrank tiefkuehler:fridge-outline snowflake|backofen herd oven:stove|mikrowelle:microwave|kaffee kaffeemaschine:coffee coffee-maker|wasserkocher:kettle|staubsauger saugroboter:robot-vacuum vacuum|rasenmaeher maehroboter:robot-mower mower
+fernseher tv:television television-classic|lautsprecher:speaker cast-audio|musik:music music-note|radio:radio|film kino movie:movie filmstrip popcorn|spiel spielen:gamepad-variant controller|szene:palette movie-open|lesen buch:book-open-variant book
+wetter:weather-partly-cloudy weather-sunny|sonne sonnig:weather-sunny white-balance-sunny|regen:weather-rainy weather-pouring umbrella|schnee:snowflake weather-snowy|wind:weather-windy windsock|gewitter blitz:weather-lightning flash|nebel:weather-fog|wolke:cloud|nacht:weather-night moon-waning-crescent|tag:white-balance-sunny|morgen aufstehen:weather-sunset-up alarm|abend:weather-sunset-down|schlafen gutenacht:sleep bed weather-night
+wasser:water water-pump faucet|wasserhahn:faucet water-pump|bewaesserung giessen irrigation:sprinkler-variant sprinkler watering-can|pumpe:pump water-pump|schwimmbad whirlpool:pool hot-tub|gas:meter-gas gas-cylinder fire|oel:oil barrel
+auto:car car-side|ladestation wallbox laden charging:ev-station battery-charging car-electric|velo fahrrad bike:bicycle|bus:bus|zug bahn:train|flugzeug:airplane|parkplatz:parking
+muell abfall kehricht:trash-can delete recycle|altpapier:newspaper-variant-multiple recycle|briefkasten post:mailbox email|paket:package-variant-closed|einkaufen einkauf:cart shopping|geld:cash currency-usd|hund:dog dog-side|katze:cat|vogel:bird|fisch:fish|aquarium:fishbowl fish|pflanze:flower sprout leaf|blume:flower|baum:tree pine-tree|weihnachten christmas:pine-tree string-lights snowman gift|geburtstag birthday:cake-variant gift
+person mann benutzer:account human-male|frau:human-female face-woman|familie:human-male-female-child account-group|uhr zeit:clock-outline timer-outline|wecker:alarm|kalender termin:calendar|einstellung einstellungen:cog tune|warnung achtung:alert alert-circle|fehler:alert-circle close-circle|info:information|hilfe:help-circle lifebuoy|suche:magnify|telefon:phone|drucker:printer|rechner computer pc:desktop-classic laptop monitor|netzwerk router:router-wireless lan|server:server|handy:cellphone
+hoch auf oeffnen:arrow-up chevron-up arrow-up-bold|runter zu schliessen:arrow-down chevron-down arrow-down-bold|links:arrow-left chevron-left|rechts:arrow-right chevron-right|neustart neu:restart refresh|automatik automation:robot home-automation|manuell:hand-back-right gesture-tap|knopf taste:gesture-tap-button button-pointer|herz:heart|stern:star|smile:emoticon-happy
+`.trim().split(/[|\n]/).flatMap(l=>{const[words,names]=l.split(':');return words.split(' ').map(w=>[w,names.split(' ')])}));
+let icons=null,iconsLoading=null,iconTile=null,iconByName=null,iconCategories=[],iconVocabulary=[],iconFound=[];
+async function iconFile(file){
+  const parts=[];let buf;
+  do{const r=await fetch(`/api/icons?file=${file}&part=${parts.length}&v=${encodeURIComponent(status?.device.firmware||'')}`);
+    if(!r.ok)throw new Error('Could not load the icons: '+r.statusText);
+    buf=await r.arrayBuffer();parts.push(buf)}while(buf.byteLength===65536);
+  return new Blob(parts);
+}
+function readIconNames(text){
+  const lines=text.split('\n');iconCategories=lines[0].slice(1).split('|');icons=[];
+  lines.forEach((line,i)=>{if(!i||!line)return;
+    const[name,...more]=line.split(','),tags=(more.at(-1)?.startsWith('#')?more.pop():'').slice(1);
+    icons.push({name,char:String.fromCodePoint(0xF0000+i),also:more,words:name.split('-'),alsoWords:more.flatMap(a=>a.split('-')),categories:[...tags].map(c=>c.charCodeAt()-0x30)})});
+  icons.sort((a,b)=>a.name<b.name?-1:1);
+  iconByName=new Map(icons.map(i=>[i.name,i]));
+  iconVocabulary=[...new Set([...icons.flatMap(i=>[...i.words,...i.alsoWords]),...Object.keys(ICON_WORDS)])].filter(w=>w.length>3);
+}
+function loadIcons(){
+  return iconsLoading??=(async()=>{
+    const names=await(await iconFile('names')).text();
+    document.fonts.add(await new FontFace('mdi',await(await iconFile('font')).arrayBuffer()).load());
+    readIconNames(names);
+    $('#iconCategory').replaceChildren(h('option',{value:''},'All categories'),...iconCategories.map((c,i)=>h('option',{value:i},c)));
+  })().catch(e=>{iconsLoading=null;throw e});
+}
+const searchWords=s=>s.toLowerCase().replace(/^\s*mdi:/,'').replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').normalize('NFKD').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
+// Icon names for a word from ICON_WORDS, also while it is being typed and at the end of a compound ("Gästebad").
+function translated(word){
+  if(ICON_WORDS[word])return ICON_WORDS[word];
+  if(word.length<3)return[];
+  const keys=Object.keys(ICON_WORDS),typed=keys.filter(k=>k.startsWith(word));
+  if(typed.length)return typed.flatMap(k=>ICON_WORDS[k]);
+  const end=keys.filter(k=>k.length>2&&word.endsWith(k)).sort((a,b)=>b.length-a.length)[0];
+  return end?ICON_WORDS[end]:[];
+}
+// How well one word describes an icon, 0 = not at all.
+function wordScore(icon,word,names){
+  let s=0;
+  const n=names.indexOf(icon.name);if(n>=0)s=95-Math.min(n,20);else if(names.some(x=>icon.name.startsWith(x+'-')))s=30;
+  if(icon.words.includes(word))s=Math.max(s,icon.words[0]===word?100:85);
+  else if(icon.words.some(w=>w.startsWith(word)))s=Math.max(s,icon.words[0].startsWith(word)?70:60);
+  if(s<50&&icon.alsoWords.includes(word))s=50;
+  if(s<40&&icon.alsoWords.some(w=>w.startsWith(word)))s=40;
+  if(s<25&&word.length>2&&(icon.name.includes(word)||icon.also.some(a=>a.includes(word))))s=25;
+  if(s<10&&word.length>3&&icon.categories.some(c=>iconCategories[c].toLowerCase().split(/[^a-z]+/).some(w=>w.startsWith(word))))s=10;
+  return s;
+}
+function scoreIcons(list,words){
+  const names=words.map(translated),whole=words.join('-'),out=[];
+  for(const icon of list){
+    let sum=0;
+    for(let i=0;i<words.length;i++){const s=wordScore(icon,words[i],names[i]);if(!s){sum=0;break}sum+=s}
+    // Simple icons come before their many variants.
+    if(sum)out.push([icon,sum/words.length+(icon.name===whole?50:icon.also.includes(whole)?20:0)-3*icon.words.length-icon.name.length/50]);
+  }
+  return out.sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+}
+function distance(a,b){
+  let row=[...Array(b.length+1).keys()];
+  for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(row[j]+1,next[j-1]+1,row[j-1]+(a[i-1]!==b[j-1]));row=next}
+  return row[b.length];
+}
+// The most similar known word for one with a typing mistake.
+function corrected(word){
+  if(word.length<4)return word;
+  let best=word,least=word.length>6?3:2;
+  for(const w of iconVocabulary){if(Math.abs(w.length-word.length)>=least)continue;const d=distance(word,w);if(d<least){least=d;best=w}}
+  return best;
+}
+// Returns the icons, best first, and the words that were searched after correcting typing mistakes.
+function searchIcons(list,text){
+  let words=searchWords(text),found=scoreIcons(list,words);
+  if(!found.length){const fixed=words.map(w=>scoreIcons(icons,[w]).length?w:corrected(w));if(fixed.join()!==words.join()){words=fixed;found=scoreIcons(list,words)}}
+  return{found,words};
+}
+// Every word of a title for itself, the last one first: "Wohnzimmer Lampe" is mostly about the lamp.
+function suggestedIcons(title){return[...new Set(searchWords(title).reverse().flatMap(w=>w.length>2?scoreIcons(icons,[w]).slice(0,8):[]))].slice(0,16)}
+function iconGlyph(icon){const i=icon?.startsWith('mdi:')&&iconByName?.get(icon.slice(4));return i?h('span',{className:'mdi'},i.char):null}
+function iconButton(i){return h('button',{className:iconTile.icon==='mdi:'+i.name?'on':'',title:[i.name,...i.also].join(', '),on:{click:()=>setIcon('mdi:'+i.name)}},h('span',{className:'mdi'},i.char),i.name)}
+function moreIcons(){$('#iconGrid').append(...iconFound.splice(0,200).map(iconButton))}
+function renderIcons(){
+  if(!icons)return;
+  const grid=$('#iconGrid'),text=$('#iconFind').value,category=$('#iconCategory').value,style=$('#iconStyle').value;
+  const list=icons.filter(i=>(!category||i.categories.includes(Number(category)))&&(!style||i.words.includes('outline')===(style==='outline')));
+  grid.replaceChildren();grid.scrollTop=0;iconFound=[];
+  if(searchWords(text).length){
+    const{found,words}=searchIcons(list,text),fixed=words.join()!==searchWords(text).join();
+    $('#iconInfo').textContent=(fixed?'Showing "'+words.join(' ')+'". ':'')+(found.length||'No')+' icons found'+(found.length?'.':'. Try another word'+(category||style?' or all categories and styles.':'.'));
+    iconFound=found;moreIcons();return;
+  }
+  if(category||style){$('#iconInfo').textContent=list.length+' icons.';iconFound=list;moreIcons();return}
+  const section=(label,found)=>{if(found.length)grid.append(h('div',{className:'muted sec'},label),...found.map(iconButton))};
+  const mine=iconByName.get((iconTile.icon||'').replace(/^mdi:/,''));
+  section('For "'+iconTile.title+'"',suggestedIcons(iconTile.title||''));
+  if(mine)section('Like the current icon',[mine,...icons.filter(i=>i!==mine&&i.words[0]===mine.words[0]).sort((a,b)=>a.words.length-b.words.length)].slice(0,16));
+  section('Ideas',ICON_IDEAS.map(n=>iconByName.get(n)).filter(Boolean));
+  $('#iconInfo').textContent='Search all '+icons.length+' icons in English or German. They have the same names as in Home Assistant.';
+}
+function setIcon(icon){iconTile.icon=icon;$('#iconDlg').close();markDirty();renderTileEditor()}
+async function pickIcon(tile){
+  iconTile=tile;for(const id of['#iconFind','#iconCategory','#iconStyle'])$(id).value='';
+  $('#iconGrid').replaceChildren();$('#iconInfo').textContent='Loading the icons from the panel...';
+  $('#iconDlg').showModal();
+  try{await loadIcons();renderIcons()}catch(e){$('#iconInfo').textContent=e.message}
+}
+function setupIcons(){
+  $('#iconFind').oninput=$('#iconCategory').onchange=$('#iconStyle').onchange=renderIcons;
+  $('#iconFind').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();if(searchWords(e.target.value).length)$('#iconGrid button')?.click()}};
+  $('#iconGrid').onscroll=e=>{const g=e.target;if(iconFound.length&&g.scrollTop+g.clientHeight>g.scrollHeight-400)moreIcons()};
+  $('#iconNone').onclick=()=>setIcon('');$('#iconClose').onclick=()=>$('#iconDlg').close();
 }
 
 // ---------- Home Assistant entities ----------
@@ -825,7 +983,7 @@ async function save(){
 }
 
 async function init(){
-  buildNav();setupPageControls();setupEntities();setupHa();setupAppearance();setupNetwork();setupConsole();setupSystem();
+  buildNav();setupPageControls();setupEntities();setupIcons();setupHa();setupAppearance();setupNetwork();setupConsole();setupSystem();
   $('#save').onclick=save;$('#discard').onclick=()=>{cfg=JSON.parse(JSON.stringify(saved));clearDirty();if(stale)reloadStale();bindAll();pnmtUi();renderPages();renderColors();renderPreview()};
   showTab(TABS.some(t=>t[0]===location.hash.slice(1))?location.hash.slice(1):'status');
   try{await loadConfig()}catch(e){toast('Cannot load config: '+e.message,1)}

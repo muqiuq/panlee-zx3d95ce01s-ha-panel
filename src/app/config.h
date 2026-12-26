@@ -26,10 +26,14 @@ enum class TileType : uint8_t {
     Clock,
     PageLink,
     PanelClimate,
+    Symbol,  // only a big icon, not clickable
 };
 
 // Largest font for the value of a tile; longer texts use a smaller one.
 enum class ValueSize : uint8_t { Large, Medium, Small };
+
+// Normal: small icon, value and title. The others show only a big symbol, with or without the title below it.
+enum class TileLook : uint8_t { Normal, SymbolAndTitle, Symbol };
 
 const char* tileTypeName(TileType type);
 TileType tileTypeFromName(const char* name);
@@ -109,6 +113,7 @@ struct SensorConfig {
 // Topic meaning depends on the type; see TYPES in web/index.html for per-type labels.
 struct TileConfig {
     TileType type = TileType::Empty;
+    TileLook look = TileLook::Normal;
     String title;
     String icon;
     String color;

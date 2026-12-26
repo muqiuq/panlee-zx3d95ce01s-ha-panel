@@ -1,6 +1,6 @@
 #pragma once
 
-#define FIRMWARE_VERSION "0.5.5"
+#define FIRMWARE_VERSION "0.6.2"
 #define DEVICE_MODEL "Panlee ZX3D95CE01S-TR"
 
 #define AUTHOR_NAME "Philipp Albrecht"

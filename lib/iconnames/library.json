@@ -1,0 +1,7 @@
+{
+  "name": "iconnames",
+  "version": "1.0.0",
+  "description": "Finds Material Design Icons by name (platform-independent)",
+  "frameworks": "*",
+  "platforms": "*"
+}

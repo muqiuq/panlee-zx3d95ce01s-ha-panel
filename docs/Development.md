@@ -73,10 +73,12 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 
 - **Main loop (core 1):** WiFi state machine, web server, command line, MQTT message dispatch, PNMT state machine (non-blocking UDP), power management, LVGL.
   All LVGL calls and config changes happen here.
-- **MQTT task (core 0):** connect/reconnect, subscribe, publish. Communicates only via mutex-protected queues (`src/net/mqtt_service.cpp`).
+- **MQTT task (core 0):** connect/reconnect, subscribe, publish. A write without progress for 3 s closes the connection. Communicates only via mutex-protected queues (`src/net/mqtt_service.cpp`).
 - Config changes from the web interface call `app::applyConfig()`, which rebuilds the UI (`ui::rebuild`) and reconfigures MQTT/WiFi/time as needed.
 - **Watchdogs:** the main loop and the MQTT task are registered with the ESP task watchdog (30 s, panic → reboot, reset reason "task watchdog").
-  If WiFi is configured and stays disconnected longer than `wifi.rebootAfterMinutes` (default 5), the panel reboots — disable via `wifi.rebootOnLoss`; suspended while a client is on the setup AP.
+- **Internal RAM:** WiFi needs it and there is little of it, so `malloc()` takes blocks above 128 bytes from the PSRAM (`heap_caps_malloc_extmem_enable()` in `app::setup()`). The log warns once when less than 25 KB were free.
+- **Network check:** while WiFi is connected, the panel pings the router every 10 s, because the driver can report "connected" on a dead link. Without a sign of life for 60 s (ping, ARP or MQTT) it restarts WiFi.
+  If WiFi is configured and stays disconnected or without a sign of life longer than `wifi.rebootAfterMinutes` (default 5), the panel reboots — disable via `wifi.rebootOnLoss`; suspended while a client is on the setup AP.
 
 ## Home Assistant Entity Search
 
@@ -87,6 +89,14 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
   Tile messages keep running meanwhile; the answers are not passed to the tiles.
 - **Web interface:** the table `ENTITIES` in `web/index.html` lists per HA domain which attributes to read and which tile settings follow from them.
 - **New domain** (e.g. `light`): add an entry there, and an automation in Home Assistant for its command topics. The firmware needs no change.
+
+## Icons
+
+The tiles use the complete Material Design Icons set, stored as `mdi:<name>` like in Home Assistant. Names from before v0.6.0 (`power`, `tint`, …) still work, see `kOldNames` in `src/ui/icons.cpp`.
+
+- **Memory:** the outlines (1.06 MB) and names (0.23 MB) are part of the firmware and are read directly from the flash. LVGL's `tiny_ttf` draws an icon when it is first shown, in any size; only the last few drawn icons are kept in RAM.
+- **Web interface:** the icon picker loads the same two files from the panel, once per firmware version and only when it is opened. The search runs in the browser: it ranks by name, search words and category, corrects typing mistakes and knows German words (`ICON_WORDS`).
+- **Update the set:** see `tools/build_icons.py`.
 
 ## Source Layout
 
@@ -109,12 +119,15 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | `lib/console/` | Line editor, tokenizer, log redaction, menu, config paths (platform-independent) |
 | `lib/topics/` | MQTT topic filters, size-limited collection of messages as JSON (platform-independent) |
 | `lib/rings/` | Renderer of the start animation: spinning rings into an RGB565 frame (platform-independent) |
+| `lib/iconnames/` | Finds an icon by its name in `assets/mdi.txt` (platform-independent) |
+| `assets/` | Material Design Icons 7.4.47: font and names, made by `tools/build_icons.py` |
 | `test/test_pnmt/`, `test/test_console/`, `test/test_topics/` | Codec, console and topic tests (native) |
 | `src/net/web_portal.*` | REST API, OTA, background upload, captive-portal DNS |
 | `src/ui/lvgl_port.*` | LVGL init, tick, flush and touch read (swallows the wake-up touch) |
 | `src/ui/ui.*` | Builds/rebuilds all pages from config, dispatches MQTT messages to tiles |
 | `src/ui/page_manager.*` | Page screens, background image, bottom navigation bar (buttons + swipe) |
 | `src/ui/tile.*` | All tile types, tile faces and detail pages |
+| `src/ui/icons.*` | Icon fonts of the tiles and lookup by name |
 | `src/ui/splash.*` | Start animation (at boot, from the web interface) |
 | `src/ui/font_flame_28.c` | Generated: flame symbol, falls back to Montserrat 28 |
 | `src/ui/detail.*` | Full-screen detail overlay and "Are you sure?" confirmation |
@@ -139,6 +152,7 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | POST | `/api/message` | Show a pop-up (same JSON as MQTT `cmd/message`) |
 | POST | `/api/panel?action=wake\|sleep\|splash\|page&page=n` | Control the panel |
 | POST | `/api/pnmt?action=heartbeat\|reset-counter` | Send a heartbeat now / start the frame counter at 1 again |
+| GET | `/api/icons?file=font\|names&part=n` | Icon font / names, in parts of 64 KB; the last one is shorter |
 | GET / POST / DELETE | `/api/background` | Download / upload (multipart, raw RGB565) / remove the background |
 | POST | `/api/ota` | Firmware update (multipart) |
 | POST | `/api/reboot`, `/api/factory-reset` | Device actions |
