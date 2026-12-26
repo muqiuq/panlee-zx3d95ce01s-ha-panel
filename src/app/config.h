@@ -119,6 +119,7 @@ struct TileConfig {
     String valueCommandTopic;
     String modeTopic;
     String modeCommandTopic;
+    String actionTopic;
     String payloadOn = "ON";
     String payloadOff = "OFF";
     String payload;

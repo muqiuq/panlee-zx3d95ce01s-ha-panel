@@ -90,6 +90,7 @@ void tileFromJson(JsonVariantConst j, TileConfig& t) {
     readStr(j["valueCommandTopic"], t.valueCommandTopic, 128);
     readStr(j["modeTopic"], t.modeTopic, 128);
     readStr(j["modeCommandTopic"], t.modeCommandTopic, 128);
+    readStr(j["actionTopic"], t.actionTopic, 128);
     readStr(j["payloadOn"], t.payloadOn, 32);
     readStr(j["payloadOff"], t.payloadOff, 32);
     readStr(j["payload"], t.payload, 128);
@@ -126,6 +127,7 @@ void tileToJson(const TileConfig& t, JsonObject o, bool allKeys) {
     putStr(o, "valueCommandTopic", t.valueCommandTopic, allKeys);
     putStr(o, "modeTopic", t.modeTopic, allKeys);
     putStr(o, "modeCommandTopic", t.modeCommandTopic, allKeys);
+    putStr(o, "actionTopic", t.actionTopic, allKeys);
     o["payloadOn"] = t.payloadOn;
     o["payloadOff"] = t.payloadOff;
     putStr(o, "payload", t.payload, allKeys);

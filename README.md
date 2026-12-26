@@ -212,6 +212,7 @@ The topics can also be entered by hand, e.g. for `climate.living_room`:
 | Target temperature command topic | `panel/climate/living_room/set_temperature` |
 | Mode state topic | `ha/climate/living_room/state` |
 | Mode command topic | `panel/climate/living_room/set_hvac_mode` |
+| Heating state topic for the flame | `ha/climate/living_room/hvac_action` |
 
 ## PNMT-UDP
 

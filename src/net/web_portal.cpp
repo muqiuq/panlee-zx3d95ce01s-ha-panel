@@ -92,6 +92,7 @@ void handleStatus() {
     JsonObject dev = doc["device"].to<JsonObject>();
     dev["id"] = app::deviceId();
     dev["hostname"] = app::config.wifi.hostname;
+    dev["model"] = DEVICE_MODEL;
     dev["firmware"] = FIRMWARE_VERSION;
     dev["build"] = __DATE__ " " __TIME__;
     dev["uptime"] = millis() / 1000;

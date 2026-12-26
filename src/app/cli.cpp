@@ -320,6 +320,8 @@ void printPnmt(Out& out) {
 
 bool cmdAbout(Out& out, std::string) {
     out.title("HA Panel " FIRMWARE_VERSION);
+    out.label("Model");
+    out.println(DEVICE_MODEL);
     out.label("Built");
     out.println(__DATE__ " " __TIME__);
     out.label("Author");

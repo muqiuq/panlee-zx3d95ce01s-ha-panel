@@ -129,7 +129,7 @@ progress{width:100%}
     <div class="row">
       <button id="entFind" title="Search MQTT for the entities published by mqtt_statestream">Find Home Assistant entities</button>
       <select id="entBase" title="Base topic of mqtt_statestream" style="width:auto" hidden></select>
-      <button id="entAll" title="Add new pages with every thermostat that has no tile yet, and Heat / Off to the existing tiles" hidden>Add all thermostats</button>
+      <button id="entAll" title="Add new pages with every thermostat that has no tile yet, and missing topics to the existing tiles" hidden>Add all thermostats</button>
       <span class="muted" id="entInfo"></span>
     </div>
   </div>
@@ -457,7 +457,7 @@ actions:
     </div>
     <div class="card">
       <h2>About</h2>
-      <dl class="kv"><dt>Author</dt><dd>Philipp Albrecht</dd><dt>Email</dt><dd><a href="mailto:philipp@uisa.ch">philipp@uisa.ch</a></dd><dt>Web</dt><dd><a href="https://www.uisa.ch" target="_blank" rel="noopener">www.uisa.ch</a></dd></dl>
+      <dl class="kv"><dt>Model</dt><dd id="model"></dd><dt>Author</dt><dd>Philipp Albrecht</dd><dt>Email</dt><dd><a href="mailto:philipp@uisa.ch">philipp@uisa.ch</a></dd><dt>Web</dt><dd><a href="https://www.uisa.ch" target="_blank" rel="noopener">www.uisa.ch</a></dd></dl>
     </div>
   </div>
 </section>
@@ -480,7 +480,7 @@ let cfg=null,saved=null,dirty=false,stale=false,status=null,sp=0,st=0;
 
 const TYPES={
  empty:{n:'Empty',f:[]},
- thermostat:{n:'Thermostat',c:1,d:{min:5,max:30,step:0.5,decimals:1},f:[['stateTopic','Target temperature state topic'],['valueTopic','Current temperature state topic'],['commandTopic','Target temperature command topic'],['modeTopic','Mode state topic (heat / off)'],['modeCommandTopic','Mode command topic (receives heat / off)'],['min','Min','n'],['max','Max','n'],['step','Step','n'],['decimals','Decimals','n']]},
+ thermostat:{n:'Thermostat',c:1,d:{min:5,max:30,step:0.5,decimals:1},f:[['stateTopic','Target temperature state topic'],['valueTopic','Current temperature state topic'],['commandTopic','Target temperature command topic'],['modeTopic','Mode state topic (heat / off)'],['modeCommandTopic','Mode command topic (receives heat / off)'],['actionTopic','Heating state topic for the flame (heating / idle / off)'],['min','Min','n'],['max','Max','n'],['step','Step','n'],['decimals','Decimals','n']]},
  switch:{n:'Switch',c:1,f:[['stateTopic','State topic'],['commandTopic','Command topic'],['payloadOn','Payload on'],['payloadOff','Payload off'],['labelOn','Label on'],['labelOff','Label off']]},
  light:{n:'Light',c:1,d:{min:0,max:255},f:[['stateTopic','State topic'],['commandTopic','Command topic'],['payloadOn','Payload on'],['payloadOff','Payload off'],['valueTopic','Brightness state topic'],['valueCommandTopic','Brightness command topic'],['min','Brightness min','n'],['max','Brightness max','n']]},
  cover:{n:'Cover / blind',c:1,d:{min:0,max:100},f:[['stateTopic','State topic (open / closed / opening / closing)'],['commandTopic','Command topic (receives OPEN / STOP / CLOSE)'],['valueTopic','Position state topic (0-100)'],['valueCommandTopic','Position command topic (0-100)']]},
@@ -502,7 +502,7 @@ const MAX_PAGES=10,PAGE_TILES=4;
 // `tiles` are the choices for one entity (g = group in the list), `skip` hides object ids.
 const ENTITIES={
  climate:{n:'thermostats',attrs:['min_temp','max_temp','target_temp_step'],
-  tiles:[{g:'Thermostats',type:'thermostat',tile:(s,id,a)=>({stateTopic:s+'/temperature',valueTopic:s+'/current_temperature',commandTopic:'panel/climate/'+id+'/set_temperature',modeTopic:s+'/state',modeCommandTopic:'panel/climate/'+id+'/set_hvac_mode',min:a.min_temp,max:a.max_temp,step:a.target_temp_step})}]},
+  tiles:[{g:'Thermostats',type:'thermostat',tile:(s,id,a)=>({stateTopic:s+'/temperature',valueTopic:s+'/current_temperature',commandTopic:'panel/climate/'+id+'/set_temperature',modeTopic:s+'/state',modeCommandTopic:'panel/climate/'+id+'/set_hvac_mode',actionTopic:s+'/hvac_action',min:a.min_temp,max:a.max_temp,step:a.target_temp_step})}]},
  sensor:{n:'sensors',attrs:['unit_of_measurement'],
   tiles:[{g:'Sensors',type:'sensor',tile:(s,id,a)=>({stateTopic:s+'/state',unit:panelText(a.unit_of_measurement,8)})}]},
  switch:{n:'switches',attrs:[],
@@ -562,13 +562,14 @@ async function loadStatus(){
   $('#bDisp').textContent='display '+s.display.state;$('#bDisp').className='bd ok';
   const p=s.pnmt;$('#bPnmt').hidden=!p.enabled;$('#bPnmt').textContent='pnmt '+p.state;$('#bPnmt').className='bd '+(p.state==='ok'?'ok':p.problem?'e':'w');
   $('#pnmtSt').replaceChildren(pnmtKv(p));
+  $('#model').textContent=d.model;
   $('#fwInfo').textContent='Running '+d.firmware+' (built '+d.build+'), '+fmtBytes(d.sketchFree)+' free for updates.';
   $('#mqttHelp').textContent='Panel publishes '+m.baseTopic+'/status, '+m.baseTopic+'/telemetry and listens on '+m.baseTopic+'/cmd/{reboot|wake|sleep|brightness|page|message}.';
   $('#msgTopic').textContent=m.baseTopic+'/cmd/message';$('#msgRespTopic').textContent=m.baseTopic+'/message/response';
   const lm=s.message;
   $('#msgLast').replaceChildren(lm?kv([['Time',lm.time],['Level',lm.level],['Title',lm.title],['Text',lm.text],['Buttons',lm.buttons],['ID',lm.id],['Answer',lm.open?'(open)':lm.answer]]):'No messages');
   $('#statusCards').replaceChildren(
-    card('Device',kv([['Hostname',d.hostname],['Firmware',d.firmware],['Build',d.build],['Time',d.time],['Uptime',fmtUp(d.uptime)],['Reset reason',d.resetReason],['Watchdog',d.watchdogSeconds+' s'],['Heap',fmtBytes(d.heapFree)+' / '+fmtBytes(d.heapTotal)],['PSRAM',fmtBytes(d.psramFree)+' / '+fmtBytes(d.psramTotal)],['Flash',fmtBytes(d.flash)],['Filesystem',fmtBytes(d.fsUsed)+' / '+fmtBytes(d.fsTotal)],['Chip',d.chip+' rev '+d.chipRevision+', '+d.cores+' cores @ '+d.cpuMhz+' MHz']])),
+    card('Device',kv([['Model',d.model],['Hostname',d.hostname],['Firmware',d.firmware],['Build',d.build],['Time',d.time],['Uptime',fmtUp(d.uptime)],['Reset reason',d.resetReason],['Watchdog',d.watchdogSeconds+' s'],['Heap',fmtBytes(d.heapFree)+' / '+fmtBytes(d.heapTotal)],['PSRAM',fmtBytes(d.psramFree)+' / '+fmtBytes(d.psramTotal)],['Flash',fmtBytes(d.flash)],['Filesystem',fmtBytes(d.fsUsed)+' / '+fmtBytes(d.fsTotal)],['Chip',d.chip+' rev '+d.chipRevision+', '+d.cores+' cores @ '+d.cpuMhz+' MHz']])),
     card('WiFi',kv([['State',w.state],['SSID',w.ssid],['RSSI',w.rssi+' dBm'],['Channel',w.channel],['IP',w.ip],['Subnet',w.subnet],['Gateway',w.gateway],['DNS',w.dns],['MAC',w.mac],['BSSID',w.bssid],['Setup AP',w.apSsid],['AP IP',w.apIp],['Offline for',w.offlineSeconds?fmtUp(w.offlineSeconds):''],['Reboot on loss',w.rebootOnLoss?'after '+w.rebootAfterMinutes+' min':'off']])),
     card('MQTT',kv([['State',m.state],['Broker',m.host?m.host+':'+m.port:'-'],['Base topic',m.baseTopic]])),
     card('PNMT',pnmtKv(p)),
@@ -688,10 +689,10 @@ function addThermostats(){
   for(const{tiles:[tile]}of entitiesOf('climate')){
     const mine=known.filter(t=>t.stateTopic===tile.stateTopic);
     if(!mine.length)tiles.push({...tile});
-    // Tiles from before the Heat / Off buttons.
-    for(const t of mine)if(!t.modeTopic&&!t.modeCommandTopic){t.modeTopic=tile.modeTopic;t.modeCommandTopic=tile.modeCommandTopic;completed++}
+    // Tiles from before the Heat / Off buttons and the flame.
+    for(const t of mine){const missing=['modeTopic','modeCommandTopic','actionTopic'].filter(k=>!t[k]);missing.forEach(k=>t[k]=tile[k]);if(missing.length)completed++}
   }
-  if(completed){markDirty();renderPages();toast('Heat / Off added to '+completed+' thermostats');if(!tiles.length)return}
+  if(completed){markDirty();renderPages();toast('Missing topics added to '+completed+' thermostats');if(!tiles.length)return}
   const room=(MAX_PAGES-cfg.pages.length)*PAGE_TILES;
   if(!tiles.length){toast('All thermostats already have a tile');return}
   if(!room){toast('No room for another page',1);return}

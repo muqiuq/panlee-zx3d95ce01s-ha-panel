@@ -7,6 +7,8 @@
 #include "page_manager.h"
 #include "theme.h"
 
+LV_FONT_DECLARE(font_flame_28);
+
 namespace ui {
 
 using app::TileType;
@@ -59,6 +61,8 @@ const char* iconSymbol(const String& name, TileType type) {
     }
     return defaultIcon(type);
 }
+
+constexpr const char* kFlame = "\uF06D";  // only in font_flame_28
 
 // HA statestream publishes JSON-encoded values, so strings arrive quoted.
 String cleanPayload(const String& payload) {
@@ -157,6 +161,11 @@ void Tile::build(lv_obj_t* parent, int x, int y, int w, int h) {
     const int inner = w - 28;
     icon_ = makeLabel(obj_, &lv_font_montserrat_28, th.textSecondary);
     lv_obj_align(icon_, LV_ALIGN_TOP_LEFT, 0, 0);
+    if (cfg_.type == TileType::Thermostat && !cfg_.actionTopic.isEmpty()) {
+        flame_ = makeLabel(obj_, &font_flame_28, th.off);
+        lv_label_set_text(flame_, kFlame);
+        lv_obj_align(flame_, LV_ALIGN_TOP_RIGHT, 0, 0);
+    }
 
     title_ = makeLabel(obj_, &lv_font_montserrat_20, th.textSecondary);
     lv_obj_set_width(title_, inner);
@@ -196,6 +205,17 @@ bool Tile::isOn() const {
             return state_.equalsIgnoreCase(cfg_.payloadOn) || state_.equalsIgnoreCase("on") || state_ == "1" ||
                    state_.equalsIgnoreCase("true");
     }
+}
+
+// Whether the thermostat has the heater switched on right now, not just its mode.
+bool Tile::isHeating() const {
+    if (state_.equalsIgnoreCase("off") || state_.equalsIgnoreCase("unavailable")) {
+        return false;
+    }
+    if (!cfg_.actionTopic.isEmpty()) {
+        return action_.equalsIgnoreCase("heating");
+    }
+    return !isnan(num_) && !isnan(num2_) && num_ > num2_;
 }
 
 lv_color_t Tile::accent() const {
@@ -245,7 +265,10 @@ void Tile::renderFace() {
         case TileType::Thermostat:
             value = fmt(num2_) + "°";
             sub = state_.equalsIgnoreCase("off") ? withMode(fmt(num_) + "°") : withMode("Target " + fmt(num_) + "°");
-            active = !state_.equalsIgnoreCase("off") && !isnan(num_) && !isnan(num2_) && num_ > num2_;
+            active = isHeating();
+            if (flame_) {
+                lv_obj_set_style_text_color(flame_, active ? accent() : th.off, 0);
+            }
             break;
         case TileType::Switch:
         case TileType::BinarySensor:
@@ -380,6 +403,10 @@ void Tile::onMessage(const String& topic, const String& payload) {
         matched = true;
         state_ = v;
     }
+    if (cfg_.type == TileType::Thermostat && !cfg_.actionTopic.isEmpty() && topic == cfg_.actionTopic) {
+        matched = true;
+        action_ = v;
+    }
     if (!matched) {
         return;
     }
@@ -411,6 +438,9 @@ void Tile::collectTopics(std::vector<String>& out) const {
     }
     if (cfg_.type == TileType::Thermostat && !cfg_.modeTopic.isEmpty()) {
         out.push_back(cfg_.modeTopic);
+    }
+    if (cfg_.type == TileType::Thermostat && !cfg_.actionTopic.isEmpty()) {
+        out.push_back(cfg_.actionTopic);
     }
 }
 
@@ -507,6 +537,9 @@ void Tile::renderDetail() {
         case TileType::Thermostat:
             value = fmt(target_) + "°";
             sub = withMode("Current " + fmt(num2_) + "°");
+            if (action_.length() && isHeating()) {
+                sub = "Heating \u2022 " + sub;
+            }
             break;
         case TileType::Sensor: {
             value = !isnan(num_) ? fmt(num_) : (text_.isEmpty() ? String("--") : text_);
@@ -624,7 +657,7 @@ void Tile::addThermostatButtons(lv_obj_t* parent) {
     }
     if (!cfg_.modeCommandTopic.isEmpty()) {
         lv_obj_t* modes = addButtonRow(parent);
-        dHeat_ = addModeButton(modes, "Heat");
+        dHeat_ = addModeButton(modes, "\uF06D  Heat");
         dOff_ = addModeButton(modes, LV_SYMBOL_POWER "  Off");
     }
 }
@@ -635,7 +668,7 @@ lv_obj_t* Tile::addModeButton(lv_obj_t* row, const char* label) {
     lv_obj_add_event_cb(btn, modeCb, LV_EVENT_CLICKED, this);
     lv_obj_t* l = lv_label_create(btn);
     lv_label_set_text(l, label);
-    lv_obj_set_style_text_font(l, &lv_font_montserrat_28, 0);
+    lv_obj_set_style_text_font(l, &font_flame_28, 0);
     lv_obj_center(l);
     return btn;
 }

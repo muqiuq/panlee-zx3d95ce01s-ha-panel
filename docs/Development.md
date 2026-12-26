@@ -114,6 +114,7 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | `src/ui/ui.*` | Builds/rebuilds all pages from config, dispatches MQTT messages to tiles |
 | `src/ui/page_manager.*` | Page screens, background image, bottom navigation bar (buttons + swipe) |
 | `src/ui/tile.*` | All tile types, tile faces and detail pages |
+| `src/ui/font_flame_28.c` | Generated: flame symbol, falls back to Montserrat 28 |
 | `src/ui/detail.*` | Full-screen detail overlay and "Are you sure?" confirmation |
 | `src/ui/message.*` | Pop-up messages (info/warning/error/alarm, answer buttons) |
 | `src/ui/settings_page.*` | Built-in settings: brightness, screen off, last message, version |

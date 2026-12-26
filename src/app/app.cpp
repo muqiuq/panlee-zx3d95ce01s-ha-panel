@@ -107,7 +107,7 @@ void publishDiscoveryEntity(const char* component, const char* key, JsonDocument
     dev["identifiers"].to<JsonArray>().add(id);
     dev["name"] = config.wifi.hostname;
     dev["manufacturer"] = "uisa.ch";
-    dev["model"] = "Panlee ZX3D95CE01S-TR";
+    dev["model"] = DEVICE_MODEL;
     dev["sw_version"] = FIRMWARE_VERSION;
     dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
 

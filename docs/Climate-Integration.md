@@ -24,19 +24,16 @@ The IDs are derived from the names; check them in Home Assistant under **Develop
 | Current temperature | attribute `current_temperature` | yes |
 | Target temperature | attribute `temperature` | yes, can be changed |
 | Mode (`heat` / `off`) | state | yes, can be changed |
-| Heating right now (`heating` / `idle` / `off`) | attribute `hvac_action` | **no**, guessed from target > current |
+| Heating right now (`heating` / `idle` / `off`) | attribute `hvac_action` | yes, as a flame |
 | Preset (`none`, `home`, `sleep`, `away`) | attribute `preset_mode` | **no** |
 
-Why the missing values matter:
-
-- **Heating:** because of the tolerances, the tile color can be wrong. With a target of 21 °C the kitchen heats until the sensor is above 21.5 °C, but the tile stops showing "active" at 21 °C.
+The flame uses `hvac_action` because the temperatures alone do not tell: with a target of 21 °C the kitchen heats until the sensor is above 21.5 °C (`hot_tolerance`).
 
 ## Comparison
 
 | | Home Assistant side | Panel firmware | Mode, preset, heating state | Main drawback |
 |---|---|---|---|---|
-| **A** Statestream + automation (recommended) | ~40 lines of YAML | none; the web interface finds the entities | mode only | no preset, heating state is guessed |
-| **A+** A with small additions | same as A | small | mode and heating state | no preset |
+| **A** Statestream + automation (recommended) | ~40 lines of YAML | none; the web interface finds the entities | mode and heating state | no preset |
 | **B** One JSON topic per thermostat | template automation | small | yes | a new template for every kind of entity |
 | **C** Entity binding | A, plus preset commands | medium | yes | firmware work |
 | **D** Home Assistant API directly | access token only | large | yes | token on the panel, second connection to maintain |
@@ -110,6 +107,7 @@ Good to know:
 | Target temperature command topic | `panel/climate/kuche/set_temperature` |
 | Mode state topic | `ha/climate/kuche/state` |
 | Mode command topic | `panel/climate/kuche/set_hvac_mode` |
+| Heating state topic for the flame | `ha/climate/kuche/hvac_action` |
 | Min / Max / Step / Decimals | 15 / 30 / 0.5 / 1 |
 
 </details>
@@ -118,12 +116,11 @@ Good to know:
 
 Each of these stands alone and leaves pages, tiles and existing configurations unchanged:
 
-1. **Real heating state** (`src/ui/tile.*`, `src/app/config.*`, `web/index.html`): an optional topic field on the thermostat tile for `hvac_action`, so that the color is correct. If it is empty, the tile behaves as today.
-2. **Lost connection** (`src/ui/`): gray out values when MQTT is disconnected or `homeassistant/status` reports `offline`. Today the last values simply stay on the screen.
-3. **Old commands** (`src/net/mqtt_service.cpp`): discard tile commands while MQTT is disconnected. Today they are queued and sent on reconnect, so a target could be applied hours later.
-4. **Fonts** with umlauts.
+1. **Lost connection** (`src/ui/`): gray out values when MQTT is disconnected or `homeassistant/status` reports `offline`. Today the last values simply stay on the screen.
+2. **Old commands** (`src/net/mqtt_service.cpp`): discard tile commands while MQTT is disconnected. Today they are queued and sent on reconnect, so a target could be applied hours later.
+3. **Fonts** with umlauts.
 
-Number 3 is the most useful one, because it affects the heating and not just the display.
+Number 2 is the most useful one, because it affects the heating and not just the display.
 
 ## B: One JSON topic per thermostat
 

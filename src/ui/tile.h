@@ -26,8 +26,10 @@ private:
     lv_obj_t* title_ = nullptr;
     lv_obj_t* value_ = nullptr;
     lv_obj_t* sub_ = nullptr;
+    lv_obj_t* flame_ = nullptr;
 
     String state_;
+    String action_;
     String text_;
     float num_ = NAN;
     float num2_ = NAN;
@@ -45,6 +47,7 @@ private:
     lv_obj_t* dOff_ = nullptr;
 
     bool isOn() const;
+    bool isHeating() const;
     bool isDetailOpen() const { return dValue_ != nullptr; }
     lv_color_t accent() const;
     String onOffLabel() const;
