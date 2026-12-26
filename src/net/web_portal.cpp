@@ -18,6 +18,7 @@
 #include "ui/background.h"
 #include "ui/message.h"
 #include "ui/page_manager.h"
+#include "ui/splash.h"
 #include "ui/ui.h"
 #include "version.h"
 #include "web/index_html.h"
@@ -273,6 +274,9 @@ void handlePanelAction() {
         app::powerWake();
     } else if (action == "sleep") {
         app::powerSleep();
+    } else if (action == "splash") {
+        app::powerWake();
+        ui::splashShow();
     } else if (action == "page") {
         app::powerWake();
         ui::showPage(static_cast<size_t>(max(0L, server.arg("page").toInt() - 1)));

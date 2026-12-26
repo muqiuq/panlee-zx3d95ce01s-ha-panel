@@ -1,0 +1,7 @@
+{
+  "name": "rings",
+  "version": "1.0.0",
+  "description": "Renders the start animation: three interwoven glowing rings (platform-independent)",
+  "frameworks": "*",
+  "platforms": "*"
+}

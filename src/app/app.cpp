@@ -20,6 +20,7 @@
 #include "ui/background.h"
 #include "ui/lvgl_port.h"
 #include "ui/page_manager.h"
+#include "ui/splash.h"
 #include "ui/ui.h"
 #include "version.h"
 
@@ -344,6 +345,7 @@ void setup() {
         ui::backgroundLoad();
         ui::build();
         ui::showPage(0);
+        ui::splashShow();
         powerBegin();
         uiReady = true;
     }

@@ -18,6 +18,7 @@ Everything is configured through a built-in web interface; all communication wit
 - Per-tile **"Are you sure?"** confirmation and **text size** of the value
 - **Pop-up messages** (info / warning / error / alarm) with optional answer buttons (OK, Yes/No, OK/Cancel), sent via MQTT or the web interface
 - **Dim and sleep** after inactivity; a touch wakes the screen without triggering anything
+- **Start animation** when the panel starts; a tap skips it
 - Built-in **Settings page** (brightness, screen off, last message, version) and **System page** (WiFi, MQTT, device details, reboot)
 - Customizable **color scheme** and uploadable **background image**
 
@@ -270,6 +271,7 @@ src/
 lib/pnmt/ PNMT-UDP v1 codec (platform-independent; host tests: pio test -e native)
 lib/console/ building blocks of the command line (platform-independent, host tests)
 lib/topics/ MQTT topic filters and message collection for the entity search (platform-independent, host tests)
+lib/rings/ renderer of the start animation (platform-independent)
 web/      web interface (embedded into the firmware at build time)
 tools/    build scripts
 docs/     board notes, plan, development notes

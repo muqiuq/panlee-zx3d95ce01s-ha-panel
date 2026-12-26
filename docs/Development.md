@@ -108,12 +108,14 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | `lib/pnmt/` | PNMT-UDP v1 codec (platform-independent, HMAC injected) |
 | `lib/console/` | Line editor, tokenizer, log redaction, menu, config paths (platform-independent) |
 | `lib/topics/` | MQTT topic filters, size-limited collection of messages as JSON (platform-independent) |
+| `lib/rings/` | Renderer of the start animation: spinning rings into an RGB565 frame (platform-independent) |
 | `test/test_pnmt/`, `test/test_console/`, `test/test_topics/` | Codec, console and topic tests (native) |
 | `src/net/web_portal.*` | REST API, OTA, background upload, captive-portal DNS |
 | `src/ui/lvgl_port.*` | LVGL init, tick, flush and touch read (swallows the wake-up touch) |
 | `src/ui/ui.*` | Builds/rebuilds all pages from config, dispatches MQTT messages to tiles |
 | `src/ui/page_manager.*` | Page screens, background image, bottom navigation bar (buttons + swipe) |
 | `src/ui/tile.*` | All tile types, tile faces and detail pages |
+| `src/ui/splash.*` | Start animation (at boot, from the web interface) |
 | `src/ui/font_flame_28.c` | Generated: flame symbol, falls back to Montserrat 28 |
 | `src/ui/detail.*` | Full-screen detail overlay and "Are you sure?" confirmation |
 | `src/ui/message.*` | Pop-up messages (info/warning/error/alarm, answer buttons) |
@@ -135,7 +137,7 @@ Copy `include/secrets.example.h` to `include/secrets.h` (git-ignored) to preset 
 | POST | `/api/mqtt/search` | Start a search for retained messages; body: JSON array of up to 16 topic filters |
 | GET | `/api/mqtt/search` | `{"running":true}` or `{"messages":[["<topic>","<payload>"],…],"truncated":false}` |
 | POST | `/api/message` | Show a pop-up (same JSON as MQTT `cmd/message`) |
-| POST | `/api/panel?action=wake\|sleep\|page&page=n` | Control the panel |
+| POST | `/api/panel?action=wake\|sleep\|splash\|page&page=n` | Control the panel |
 | POST | `/api/pnmt?action=heartbeat\|reset-counter` | Send a heartbeat now / start the frame counter at 1 again |
 | GET / POST / DELETE | `/api/background` | Download / upload (multipart, raw RGB565) / remove the background |
 | POST | `/api/ota` | Firmware update (multipart) |
